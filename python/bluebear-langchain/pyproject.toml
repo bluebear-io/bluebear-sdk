@@ -2,6 +2,8 @@
 name = "bluebear-langchain"
 version = "0.1.0"
 description = "Bluebear for LangChain agents"
+license = "MIT"
+authors = [{ name = "Bluebear Security" }]
 requires-python = ">=3.11"
 dependencies = ["bluebear-sdk>=0.1.0,<0.2", "langchain>=1.3.0,<2"]
 
