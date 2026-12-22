@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+from .generated.types import Event, EventType, NativeHook
+
+
+@dataclass(frozen=True)
+class SessionContext:
+    """What every hook of a session repeats."""
+
+    agent: str
+    agent_version: str
+    owner_email: str
+    session_id: str
+    cwd: str
+    model: str
+
+    def hook(self, event_type: EventType, fields: Event | None = None) -> NativeHook:
+        event: Event = {
+            "event_type": event_type,
+            "agent": self.agent,
+            "agent_version": self.agent_version,
+            "session_id": self.session_id,
+            "working_directory": self.cwd,
+            "workspace_root": self.cwd,
+            "model": self.model,
+        }
+        event.update(fields or {})
+        return {"event": event, "owner_email": self.owner_email}
+
+    def path(self, path: str | os.PathLike[str]) -> str:
+        return os.path.normpath(os.path.join(self.cwd, path))

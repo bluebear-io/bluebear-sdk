@@ -1,0 +1,10 @@
+[project]
+name = "bluebear-sdk"
+version = "0.1.0"
+description = "Report what your AI agent does to Bluebear, and get its decisions back"
+requires-python = ">=3.11"
+dependencies = []
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"

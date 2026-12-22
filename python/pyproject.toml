@@ -1,0 +1,16 @@
+[tool.uv]
+exclude-newer = "2026-11-22T00:00:00Z"
+
+[tool.uv.workspace]
+members = ["bluebear-sdk", "bluebear-langchain"]
+
+[tool.uv.sources]
+bluebear-sdk = { workspace = true }
+bluebear-langchain = { workspace = true }
+
+[dependency-groups]
+dev = ["bluebear-sdk", "bluebear-langchain", "mypy==2.4.1", "pytest==9.2.0"]
+
+[tool.mypy]
+strict = true
+files = ["bluebear-sdk/bluebear_sdk", "bluebear-langchain/bluebear_langchain", "bluebear-langchain/tests"]

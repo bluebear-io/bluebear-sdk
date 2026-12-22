@@ -1,0 +1,15 @@
+# Run: npx @bufbuild/buf@1.75.0 generate
+version: v2
+clean: true
+managed:
+  enabled: true
+  override:
+    - file_option: go_package
+      path: sdk.proto
+      value: github.com/bluebear-io/bluebear-sdk/go/bluebearsdk
+plugins:
+  - local: ["python3", "scripts/protoc-gen-python-types.py"]
+    out: python/bluebear-sdk/bluebear_sdk/generated
+  - remote: buf.build/protocolbuffers/go:v1.36.11
+    out: go/bluebearsdk
+    opt: paths=source_relative
