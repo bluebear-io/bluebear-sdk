@@ -8,8 +8,12 @@ managed:
       path: sdk.proto
       value: github.com/bluebear-io/bluebear-sdk/go/bluebearsdk
 plugins:
-  - local: ["python3", "scripts/protoc-gen-python-types.py"]
+  - local: ["python3", "scripts/protoc-gen-sdk-types.py"]
     out: python/bluebear-sdk/bluebear_sdk/generated
+    opt: python
+  - local: ["python3", "scripts/protoc-gen-sdk-types.py"]
+    out: ts/bluebear-sdk/src/generated
+    opt: typescript
   - remote: buf.build/protocolbuffers/go:v1.36.11
     out: go/bluebearsdk
     opt: paths=source_relative

@@ -1,0 +1,18 @@
+{
+  "name": "bluebear-sdk-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": ["bluebear-sdk", "bluebear-langchain"],
+  "scripts": {
+    "build": "tsc -b bluebear-langchain",
+    "check": "npm run build && tsc -p bluebear-langchain/tests",
+    "test": "npm run check && node --test --test-timeout=60000 \"bluebear-langchain/tests/*.test.ts\""
+  },
+  "devDependencies": {
+    "@langchain/core": "1.5.0",
+    "@langchain/langgraph": "1.7.5",
+    "@types/node": "22.20.5",
+    "langchain": "1.6.7",
+    "typescript": "6.0.3"
+  }
+}

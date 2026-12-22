@@ -1,0 +1,35 @@
+import path from "node:path";
+
+import type { Event, EventType, NativeHook } from "./generated/types.js";
+
+/** What every hook of a session repeats. */
+export class SessionContext {
+  constructor(
+    readonly agent: string,
+    readonly agentVersion: string,
+    readonly ownerEmail: string,
+    readonly sessionId: string,
+    readonly cwd: string,
+    readonly model: string,
+  ) {}
+
+  hook(eventType: EventType, fields: Event = {}): NativeHook {
+    return {
+      event: {
+        event_type: eventType,
+        agent: this.agent,
+        agent_version: this.agentVersion,
+        session_id: this.sessionId,
+        working_directory: this.cwd,
+        workspace_root: this.cwd,
+        model: this.model,
+        ...fields,
+      },
+      owner_email: this.ownerEmail,
+    };
+  }
+
+  path(relative: string): string {
+    return path.resolve(this.cwd, relative);
+  }
+}

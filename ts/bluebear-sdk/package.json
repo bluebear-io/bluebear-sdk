@@ -1,0 +1,9 @@
+{
+  "name": "bluebear-sdk",
+  "version": "0.1.0",
+  "description": "Report what your AI agent does to Bluebear, and get its decisions back",
+  "type": "module",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist", "!dist/.tsbuildinfo"],
+  "engines": { "node": ">=20.19" }
+}
