@@ -2,6 +2,8 @@
 name = "bluebear-sdk"
 version = "0.1.0"
 description = "Report what your AI agent does to Bluebear, and get its decisions back"
+license = "MIT"
+authors = [{ name = "Bluebear Security" }]
 requires-python = ">=3.11"
 dependencies = []
 
