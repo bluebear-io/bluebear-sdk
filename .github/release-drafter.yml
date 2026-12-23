@@ -1,36 +1,32 @@
 name-template: "v$RESOLVED_VERSION"
 tag-template: "v$RESOLVED_VERSION"
 
+# By the pull request's title. Until 1.0.0, a minor version is what carries breaking changes.
 categories:
   - title: "Breaking changes"
-    labels: ["breaking"]
+    exclusive: true
+    semver-increment: minor
+    when:
+      conventional:
+        breaking: true
   - title: "Features"
-    labels: ["feature"]
+    exclusive: true
+    semver-increment: minor
+    when:
+      conventional:
+        type: feat
   - title: "Bug fixes"
-    labels: ["fix"]
+    exclusive: true
+    when:
+      conventional:
+        types: [fix, perf]
   - title: "Documentation"
-    labels: ["docs"]
+    exclusive: true
+    when:
+      conventional:
+        type: docs
   - title: "Maintenance"
-    labels: ["maintenance", "dependencies"]
     collapse-after: 5
-
-autolabeler:
-  - label: "breaking"
-    title: ['/^\w+(\(.+\))?!:/']
-  - label: "feature"
-    title: ['/^feat(\(.+\))?!?:/']
-  - label: "fix"
-    title: ['/^(fix|perf)(\(.+\))?!?:/']
-  - label: "docs"
-    title: ['/^docs(\(.+\))?!?:/']
-  - label: "maintenance"
-    title: ['/^(build|chore|ci|refactor|style|test)(\(.+\))?!?:/']
-
-version-resolver:
-  minor:
-    # Until 1.0.0, a minor version is what carries breaking changes.
-    labels: ["breaking", "feature"]
-  default: patch
 
 template: |
   $CHANGES
