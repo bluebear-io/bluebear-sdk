@@ -160,6 +160,7 @@ class Middleware(AgentMiddleware[State, Any, Any]):
         try:
             return handler(request)
         except Exception as error:
+            # An outer middleware can still retry. The run then goes on, on the same prompt, to its own stop.
             self._stop(cast(State, request.state), _stop_reason(error))
             raise
 
@@ -169,6 +170,7 @@ class Middleware(AgentMiddleware[State, Any, Any]):
         try:
             return await handler(request)
         except Exception as error:
+            # An outer middleware can still retry. The run then goes on, on the same prompt, to its own stop.
             await self._astop(cast(State, request.state), _stop_reason(error))
             raise
 

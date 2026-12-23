@@ -192,6 +192,7 @@ export function middleware(agent: string, options: MiddlewareOptions) {
       try {
         return await handler(request);
       } catch (error) {
+        // An outer middleware can still retry. The run then goes on, on the same prompt, to its own stop.
         await stop(request.state, stopReason(error, request.runtime.signal));
         throw error;
       }

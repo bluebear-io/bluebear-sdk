@@ -18,16 +18,20 @@ def replace(path: str, old: str, new: str) -> None:
     file.write_text(text.replace(old, new))
 
 
-tag = sys.argv[1]
-match = re.fullmatch(r"v((0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*))", tag)
-if not match:
-    sys.exit(f"{tag} is not a release tag, such as v1.2.3")
-version, major, minor = match[1], int(match[2]), int(match[3])
-# Until 1.0.0, a minor version can break. npm's ^ means the same.
-next_breaking = f"{major + 1}" if major else f"0.{minor + 1}"
+def main(tag: str) -> None:
+    match = re.fullmatch(r"v((0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*))", tag)
+    if not match:
+        sys.exit(f"{tag} is not a release tag, such as v1.2.3")
+    version, major, minor = match[1], int(match[2]), int(match[3])
+    # Until 1.0.0, a minor version can break. npm's ^ means the same.
+    next_breaking = f"{major + 1}" if major else f"0.{minor + 1}"
 
-for package in ("bluebear-sdk", "bluebear-langchain"):
-    replace(f"python/{package}/pyproject.toml", 'version = "0.0.0"', f'version = "{version}"')
-    replace(f"ts/{package}/package.json", '"version": "0.0.0"', f'"version": "{version}"')
-replace("python/bluebear-langchain/pyproject.toml", '"bluebear-sdk==0.0.0"', f'"bluebear-sdk>={version},<{next_breaking}"')
-replace("ts/bluebear-langchain/package.json", '"@bluebear-io/sdk": "0.0.0"', f'"@bluebear-io/sdk": "^{version}"')
+    for package in ("bluebear-sdk", "bluebear-langchain"):
+        replace(f"python/{package}/pyproject.toml", 'version = "0.0.0"', f'version = "{version}"')
+        replace(f"ts/{package}/package.json", '"version": "0.0.0"', f'"version": "{version}"')
+    replace("python/bluebear-langchain/pyproject.toml", '"bluebear-sdk==0.0.0"', f'"bluebear-sdk>={version},<{next_breaking}"')
+    replace("ts/bluebear-langchain/package.json", '"@bluebear-io/sdk": "0.0.0"', f'"@bluebear-io/sdk": "^{version}"')
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
