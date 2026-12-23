@@ -1,6 +1,15 @@
 [tool.uv]
 exclude-newer = "2026-11-22T00:00:00Z"
 
+# The first releases that replace orjson, which has unpatched vulnerabilities, with its patched fork meteorjson.
+[tool.uv.exclude-newer-package]
+langchain = "2026-12-11T00:00:00Z"
+langchain-core = "2026-12-11T00:00:00Z"
+langgraph = "2026-12-11T00:00:00Z"
+langgraph-sdk = "2026-12-11T00:00:00Z"
+langsmith = "2026-12-11T00:00:00Z"
+meteorjson = "2026-12-11T00:00:00Z"
+
 [tool.uv.workspace]
 members = ["bluebear-sdk", "bluebear-langchain"]
 
