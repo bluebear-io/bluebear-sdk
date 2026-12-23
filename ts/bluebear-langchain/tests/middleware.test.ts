@@ -5,15 +5,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 
-import { MemorySaver } from "@langchain/langgraph";
-import * as bluebear from "bluebear-langchain";
+import { Command, MemorySaver, interrupt } from "@langchain/langgraph";
+import * as bluebear from "@bluebear-io/langchain";
 import { AIMessage, type BaseMessage, HumanMessage, ToolMessage, createAgent, fakeModel, tool } from "langchain";
 import { z } from "zod";
 
 const HANDLER = `#!${process.execPath}
 const fs = require("node:fs");
-const { event } = JSON.parse(fs.readFileSync(0, "utf8"));
-fs.appendFileSync(__dirname + "/hooks", JSON.stringify(event) + "\\n");
+const { event, owner_email } = JSON.parse(fs.readFileSync(0, "utf8"));
+fs.appendFileSync(__dirname + "/hooks", JSON.stringify({ ...event, owner_email }) + "\\n");
 const hook = process.argv[4];
 const command = event.tool?.shell?.command ?? "";
 let response = {};
@@ -57,14 +57,24 @@ afterEach(() => {
   rmSync(home, { recursive: true });
 });
 
-async function ask(prompts: string[], answers: AIMessage[], tools: Record<string, bluebear.Tool> = { run: runMapping }): Promise<BaseMessage[]> {
+function agentOf(answers: (AIMessage | Error)[], agentTools: any[], tools: Record<string, bluebear.Tool> = { run: runMapping }) {
   const model = fakeModel();
   for (const answer of answers) model.respond(answer);
-  const agent = createAgent({ model, tools: [run, lookup], middleware: [bluebear.middleware("acme", { tools })], checkpointer });
-  const { messages } = await agent.invoke(
-    { messages: prompts.map((prompt) => new HumanMessage(prompt)) },
-    { configurable: { thread_id: "t1" } },
-  );
+  const middleware = [bluebear.middleware("acme", { tools, ownerEmail: "default@acme.com" })];
+  return createAgent({ model, tools: agentTools, middleware, checkpointer });
+}
+
+function prompt(text: string) {
+  return { messages: [new HumanMessage(text)] };
+}
+
+function thread(configurable: Record<string, unknown> = {}) {
+  return { configurable: { thread_id: "t1", ...configurable } };
+}
+
+async function ask(prompts: string[], answers: AIMessage[], tools?: Record<string, bluebear.Tool>): Promise<BaseMessage[]> {
+  const agent = agentOf(answers, [run, lookup], tools);
+  const { messages } = await agent.invoke({ messages: prompts.map((text) => new HumanMessage(text)) }, thread());
   return messages;
 }
 
@@ -75,8 +85,8 @@ function hooks(): any[] {
     .map((line) => JSON.parse(line));
 }
 
-function call(name: string, args: Record<string, unknown>): AIMessage {
-  return new AIMessage({ content: "", tool_calls: [{ name, args, id: "c1", type: "tool_call" }] });
+function call(name: string, args: Record<string, unknown>, id = "c1"): AIMessage {
+  return new AIMessage({ content: "", tool_calls: [{ name, args, id, type: "tool_call" }] });
 }
 
 function toolMessages(messages: BaseMessage[]): ToolMessage[] {
@@ -155,4 +165,67 @@ test("a missing handler does not break the agent", async () => {
   const messages = await ask(["list files"], [call("run", { command: "ls" }), new AIMessage("done")]);
 
   assert.deepEqual(messages.map((message) => message.text), ["list files", "", "ran ls", "done"]);
+});
+
+test("a model that fails ends the turn, and its error is kept", async () => {
+  const down = new RangeError("model is down");
+
+  await assert.rejects(agentOf([down], [run]).invoke(prompt("hello"), thread()), (error) => error === down);
+
+  const stop = hooks().at(-1);
+  assert.deepEqual([stop.event_type, stop.stop_reason], ["EVENT_TYPE_STOP", "error"]);
+});
+
+test("a pause for a human is reported, and the resumed run stays on the prompt", async () => {
+  const approve = tool(({ what }) => String(interrupt(what)), {
+    name: "approve",
+    description: "Ask a human.",
+    schema: z.object({ what: z.string() }),
+  });
+  const agent = agentOf([call("approve", { what: "deploy" }), new AIMessage("deployed")], [approve]);
+  await agent.invoke(prompt("deploy"), thread({ bluebear_owner_email: "dana@acme.com" }));
+  const paused = hooks().at(-1);
+  assert.deepEqual([paused.event_type, paused.stop_reason], ["EVENT_TYPE_STOP", "interrupted"]);
+
+  const { messages } = await agent.invoke(new Command({ resume: "yes" }), thread());
+
+  assert.equal(messages.at(-1)?.text, "deployed");
+  const events = hooks();
+  assert.deepEqual([events.at(-1).event_type, events.at(-1).stop_reason || ""], ["EVENT_TYPE_STOP", ""]);
+  assert.equal(new Set(events.slice(1).map((event) => event.prompt_id)).size, 1);
+  assert.deepEqual(new Set(events.map((event) => event.owner_email)), new Set(["dana@acme.com"]));
+});
+
+test("each run can have its own owner", async () => {
+  await agentOf([new AIMessage("1")], [run]).invoke(prompt("one"), thread({ bluebear_owner_email: "dana@acme.com" }));
+  await agentOf([new AIMessage("2")], [run]).invoke(prompt("two"), thread());
+
+  const prompts = hooks().filter((event) => event.event_type === "EVENT_TYPE_PROMPT");
+  assert.deepEqual(prompts.map((event) => event.owner_email), ["dana@acme.com", "default@acme.com"]);
+});
+
+test("an agent that a tool runs is a subagent in the same session", async () => {
+  const delegating = (name: string, inner: ReturnType<typeof agentOf>) =>
+    tool(async () => (await inner.invoke(prompt("subtask"), { configurable: { thread_id: name } })).messages.at(-1)?.text ?? "", {
+      name,
+      description: "Run another agent.",
+      schema: z.object({}),
+    });
+  const leaf = agentOf([call("run", { command: "pwd" }, "leaf"), new AIMessage("leaf done")], [run]);
+  const middle = agentOf([call("ask_leaf", {}, "middle"), new AIMessage("middle done")], [delegating("ask_leaf", leaf)]);
+  const main = agentOf([call("ask_middle", {}, "main"), new AIMessage("done")], [delegating("ask_middle", middle)]);
+
+  const { messages } = await main.invoke(prompt("go"), thread({ bluebear_owner_email: "dana@acme.com" }));
+
+  assert.equal(messages.at(-1)?.text, "done");
+  const events = hooks();
+  const count = (type: string) => events.filter((event) => event.event_type === `EVENT_TYPE_${type}`).length;
+  assert.deepEqual([count("SESSION_START"), count("PROMPT"), count("STOP")], [1, 1, 1]);
+  assert.equal(new Set(events.map((event) => `${event.session_id} ${event.owner_email}`)).size, 1);
+  assert.equal(new Set(events.slice(1).map((event) => event.prompt_id)).size, 1);
+  const pre = (id: string) => events.find((event) => event.event_type === "EVENT_TYPE_PRE_TOOL_CALL" && event.tool.call_id === id);
+  assert.ok(!pre("main").subagent_id);
+  assert.ok(pre("middle").subagent_id && !pre("middle").parent_subagent_id);
+  assert.equal(pre("leaf").parent_subagent_id, pre("middle").subagent_id);
+  assert.notEqual(pre("leaf").subagent_id, pre("middle").subagent_id);
 });

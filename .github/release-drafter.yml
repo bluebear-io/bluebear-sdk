@@ -1,0 +1,39 @@
+name-template: "v$RESOLVED_VERSION"
+tag-template: "v$RESOLVED_VERSION"
+
+categories:
+  - title: "Breaking changes"
+    labels: ["breaking"]
+  - title: "Features"
+    labels: ["feature"]
+  - title: "Bug fixes"
+    labels: ["fix"]
+  - title: "Documentation"
+    labels: ["docs"]
+  - title: "Maintenance"
+    labels: ["maintenance", "dependencies"]
+    collapse-after: 5
+
+autolabeler:
+  - label: "breaking"
+    title: ['/^\w+(\(.+\))?!:/']
+  - label: "feature"
+    title: ['/^feat(\(.+\))?!?:/']
+  - label: "fix"
+    title: ['/^(fix|perf)(\(.+\))?!?:/']
+  - label: "docs"
+    title: ['/^docs(\(.+\))?!?:/']
+  - label: "maintenance"
+    title: ['/^(build|chore|ci|refactor|style|test)(\(.+\))?!?:/']
+
+version-resolver:
+  minor:
+    # Until 1.0.0, a minor version is what carries breaking changes.
+    labels: ["breaking", "feature"]
+  default: patch
+
+template: |
+  $CHANGES
+
+  **Full changelog**: https://github.com/$OWNER/$REPOSITORY/compare/$PREVIOUS_TAG...v$RESOLVED_VERSION
+no-changes-template: "No changes."

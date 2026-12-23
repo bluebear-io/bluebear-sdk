@@ -1,11 +1,17 @@
 [project]
 name = "bluebear-langchain"
-version = "0.1.0"
+version = "0.0.0"
 description = "Bluebear for LangChain agents"
+readme = "README.md"
 license = "MIT"
 authors = [{ name = "Bluebear Security" }]
 requires-python = ">=3.11"
-dependencies = ["bluebear-sdk>=0.1.0,<0.2", "langchain>=1.3.0,<2"]
+dependencies = ["bluebear-sdk==0.0.0", "langchain>=1.3.0,<2"]
+
+[project.urls]
+Homepage = "https://www.bluebear.io"
+Repository = "https://github.com/bluebear-io/bluebear-sdk"
+Changelog = "https://github.com/bluebear-io/bluebear-sdk/releases"
 
 [build-system]
 requires = ["hatchling==1.33.0"]

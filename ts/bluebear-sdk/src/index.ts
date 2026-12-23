@@ -1,5 +1,5 @@
 export { resumeSession, startSession } from "./session.js";
-export type { LLMResponseOptions, LLMToolUse, PromptDecision, Session, SessionOptions, StartSessionOptions } from "./session.js";
+export type { LLMResponseOptions, LLMToolUse, PromptDecision, ResumeSessionOptions, Session, SessionOptions, StartSessionOptions } from "./session.js";
 export type {
   CallOptions,
   FileReplacement,

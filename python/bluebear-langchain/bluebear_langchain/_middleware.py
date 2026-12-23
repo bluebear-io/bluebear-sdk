@@ -3,13 +3,17 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Awaitable, Callable, Mapping
-from typing import Annotated, Any, NotRequired, TypeAlias
+import uuid
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Annotated, Any, NotRequired, TypeAlias, TypedDict, cast
 
-from langchain.agents.middleware import AgentMiddleware, AgentState, ToolCallRequest
+from langchain.agents.middleware import AgentMiddleware, AgentState, ModelRequest, ModelResponse, ToolCallRequest
 from langchain.agents.middleware.types import PrivateStateAttr, hook_config
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
-from langgraph.errors import GraphBubbleUp
+from langgraph.config import get_config
+from langgraph.errors import GraphBubbleUp, GraphInterrupt
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
@@ -37,16 +41,33 @@ _ToolResult: TypeAlias = ToolMessage | Command[Any]
 _Post: TypeAlias = Callable[[ToolMessage], ShellResult | Result]
 
 
+class _Run(TypedDict):
+    """Who and what a run's events are reported as."""
+
+    agent: str
+    agent_version: str
+    owner_email: str
+    session_id: str
+    prompt_id: str
+    prompt_blocked: bool
+    subagent_id: str
+    parent_subagent_id: str
+
+
 class State(AgentState[Any]):
     # Kept in the checkpoint, so all the runs of a thread are one Bluebear session.
-    bluebear_session_id: NotRequired[Annotated[str, PrivateStateAttr]]
-    bluebear_prompt_blocked: NotRequired[Annotated[bool, PrivateStateAttr]]
+    bluebear_run: NotRequired[Annotated[_Run, PrivateStateAttr]]
+
+
+# The run whose tool is executing. An agent that starts inside the tool is its subagent.
+_outer_run: ContextVar[_Run | None] = ContextVar("bluebear_outer_run", default=None)
 
 
 class Middleware(AgentMiddleware[State, Any, Any]):
     """Reports an agent's prompts, LLM turns and tool calls to Bluebear, and applies its decisions.
 
-    `agent` is the name the console shows. `owner_email` is the member a background agent runs for.
+    `agent` is the name the console shows. `owner_email` is the member a background agent runs for. To
+    set it for one run, pass `{"configurable": {"bluebear_owner_email": ...}}` as the run's config.
     `tools` maps a tool's name to what each call does, `pre`, and how it ended, `post`:
 
         import bluebear_langchain as bluebear
@@ -68,6 +89,9 @@ class Middleware(AgentMiddleware[State, Any, Any]):
     A tool that is not in `tools` is reported by name, input and output only, so no policy on commands, files or
     URLs applies to it. Put the middleware last in `middleware=[...]`: it then checks the arguments
     the tool gets.
+
+    An agent that a tool runs, with a middleware of its own, is reported as a subagent in the session
+    of the agent that called the tool.
     """
 
     state_schema = State
@@ -98,29 +122,55 @@ class Middleware(AgentMiddleware[State, Any, Any]):
 
     @hook_config(can_jump_to=["end"])
     def before_agent(self, state: State, runtime: Runtime[Any]) -> dict[str, Any]:
-        if "bluebear_session_id" in state:
-            session = self._session(state)
+        outer = _outer_run.get()
+        if outer is not None:
+            return {"bluebear_run": _subagent_run(outer)}
+        owner_email = self._run_owner()
+        previous = _previous_run(state)
+        if previous is not None:
+            session = self._session(state, {**previous, "owner_email": owner_email})
         else:
-            session = start_session(
-                self._agent, self._cwd, agent_version=self._agent_version, owner_email=self._owner_email
-            )
-        turn = _Turn(session.id)
+            session = start_session(self._agent, self._cwd, agent_version=self._agent_version, owner_email=owner_email)
+        prompts = _Prompts()
         for message in _new_prompts(state["messages"]):
-            turn.add(message, session.prompt(message.text))
-        return turn.update()
+            prompts.add(message, session.prompt(message.text))
+        return prompts.update(self._new_run(session.id, session.prompt_id, owner_email))
 
     @hook_config(can_jump_to=["end"])
     async def abefore_agent(self, state: State, runtime: Runtime[Any]) -> dict[str, Any]:
-        if "bluebear_session_id" in state:
-            session = self._async_session(state)
+        outer = _outer_run.get()
+        if outer is not None:
+            return {"bluebear_run": _subagent_run(outer)}
+        owner_email = self._run_owner()
+        previous = _previous_run(state)
+        if previous is not None:
+            session = self._async_session(state, {**previous, "owner_email": owner_email})
         else:
             session = await start_async_session(
-                self._agent, self._cwd, agent_version=self._agent_version, owner_email=self._owner_email
+                self._agent, self._cwd, agent_version=self._agent_version, owner_email=owner_email
             )
-        turn = _Turn(session.id)
+        prompts = _Prompts()
         for message in _new_prompts(state["messages"]):
-            turn.add(message, await session.prompt(message.text))
-        return turn.update()
+            prompts.add(message, await session.prompt(message.text))
+        return prompts.update(self._new_run(session.id, session.prompt_id, owner_email))
+
+    def wrap_model_call(
+        self, request: ModelRequest[Any], handler: Callable[[ModelRequest[Any]], ModelResponse[Any]]
+    ) -> ModelResponse[Any]:
+        try:
+            return handler(request)
+        except Exception as error:
+            self._stop(cast(State, request.state), _stop_reason(error))
+            raise
+
+    async def awrap_model_call(
+        self, request: ModelRequest[Any], handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]]
+    ) -> ModelResponse[Any]:
+        try:
+            return await handler(request)
+        except Exception as error:
+            await self._astop(cast(State, request.state), _stop_reason(error))
+            raise
 
     def after_model(self, state: State, runtime: Runtime[Any]) -> None:
         message = _last_ai_message(state["messages"])
@@ -143,23 +193,24 @@ class Middleware(AgentMiddleware[State, Any, Any]):
         await session.llm_response(message.text, tool_uses=_tool_uses(message), **_usage(message))
 
     def after_agent(self, state: State, runtime: Runtime[Any]) -> None:
-        if not state.get("bluebear_prompt_blocked"):
-            self._session(state).stop()
+        self._stop(state, "")
 
     async def aafter_agent(self, state: State, runtime: Runtime[Any]) -> None:
-        if not state.get("bluebear_prompt_blocked"):
-            await self._async_session(state).stop()
+        await self._astop(state, "")
 
     def wrap_tool_call(self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], _ToolResult]) -> _ToolResult:
         call, post = self._ask(self._session(request.state).pre_tool, request)
         if call.blocked:
             return _blocked(request, call.reason)
         try:
-            result = handler(_with_input(request, call))
-        except GraphBubbleUp:  # a pause for a human, not a failure
+            with _tool_of(self._run(request.state)):
+                result = handler(_with_input(request, call))
+        except GraphBubbleUp as error:  # a pause for a human, not a failure
+            self._stop(request.state, _stop_reason(error))
             raise
         except Exception as error:
             call.finished(error=error)
+            self._stop(request.state, _stop_reason(error))
             raise
         context = call.finished(**_outcome(result, post))
         return _with_context(result, context)
@@ -172,33 +223,72 @@ class Middleware(AgentMiddleware[State, Any, Any]):
         if call.blocked:
             return _blocked(request, call.reason)
         try:
-            result = await handler(_with_input(request, call))
-        except GraphBubbleUp:  # a pause for a human, not a failure
+            with _tool_of(self._run(request.state)):
+                result = await handler(_with_input(request, call))
+        except GraphBubbleUp as error:  # a pause for a human, not a failure
+            await self._astop(request.state, _stop_reason(error))
             raise
         except Exception as error:
             await call.finished(error=error)
+            await self._astop(request.state, _stop_reason(error))
             raise
         context = await call.finished(**_outcome(result, post))
         return _with_context(result, context)
 
-    def _session(self, state: State) -> Session:
+    def _run_owner(self) -> str:
+        return get_config().get("configurable", {}).get("bluebear_owner_email") or self._owner_email
+
+    def _new_run(self, session_id: str, prompt_id: str, owner_email: str) -> _Run:
+        return {
+            "agent": self._agent,
+            "agent_version": self._agent_version,
+            "owner_email": owner_email,
+            "session_id": session_id,
+            "prompt_id": prompt_id,
+            "prompt_blocked": False,
+            "subagent_id": "",
+            "parent_subagent_id": "",
+        }
+
+    def _run(self, state: State) -> _Run:
+        # A run that was paused before the agent had this middleware has no session: the handler
+        # rejects its hooks, which lets the agent go on.
+        return state.get("bluebear_run") or self._new_run("", "", self._owner_email)
+
+    def _stop(self, state: State, reason: str | None) -> None:
+        if reason is not None and _reports_stop(self._run(state)):
+            self._session(state).stop(reason)
+
+    async def _astop(self, state: State, reason: str | None) -> None:
+        if reason is not None and _reports_stop(self._run(state)):
+            await self._async_session(state).stop(reason)
+
+    def _session(self, state: State, run: _Run | None = None) -> Session:
+        run = run or self._run(state)
         return resume_session(
-            self._agent,
+            run["agent"],
             self._cwd,
-            state["bluebear_session_id"],
-            agent_version=self._agent_version,
-            owner_email=self._owner_email,
+            run["session_id"],
+            agent_version=run["agent_version"],
+            owner_email=run["owner_email"],
             model=_model(state),
+            prompt_id=run["prompt_id"],
+            subagent_id=run["subagent_id"],
+            parent_subagent_id=run["parent_subagent_id"],
         )
 
-    def _async_session(self, state: State) -> AsyncSession:
+    def _async_session(self, state: State, run: _Run | None = None) -> AsyncSession:
+        run = run or self._run(state)
         return resume_async_session(
-            self._agent,
+            run["agent"],
             self._cwd,
-            state["bluebear_session_id"],
-            agent_version=self._agent_version,
-            owner_email=self._owner_email,
+            run["session_id"],
+            agent_version=run["agent_version"],
+            owner_email=run["owner_email"],
             model=_model(state),
+            prompt_id=run["prompt_id"],
+            subagent_id=run["subagent_id"],
+            parent_subagent_id=run["parent_subagent_id"],
         )
 
     def _ask(self, pre_tool: PreTool[CallT], request: ToolCallRequest) -> tuple[CallT, _Post]:
@@ -220,11 +310,10 @@ class Middleware(AgentMiddleware[State, Any, Any]):
             return pre_tool.other(name, args, call_id=call_id), _plain_result
 
 
-class _Turn:
+class _Prompts:
     """Collects the decisions on a run's prompts into the state update that opens the run."""
 
-    def __init__(self, session_id: str) -> None:
-        self._session_id = session_id
+    def __init__(self) -> None:
         self._messages: list[AnyMessage] = []
         self._block_reason: str | None = None
 
@@ -238,12 +327,46 @@ class _Turn:
         elif decision.text != message.text:
             self._messages.append(_with_text(message, decision.text))
 
-    def update(self) -> dict[str, Any]:
-        blocked = self._block_reason is not None
-        update: dict[str, Any] = {"bluebear_session_id": self._session_id, "bluebear_prompt_blocked": blocked}
+    def update(self, run: _Run) -> dict[str, Any]:
         if self._block_reason is not None:
-            return {**update, "messages": [*self._messages, AIMessage(self._block_reason)], "jump_to": "end"}
-        return {**update, "messages": self._messages}
+            return {
+                "bluebear_run": {**run, "prompt_blocked": True},
+                "messages": [*self._messages, AIMessage(self._block_reason)],
+                "jump_to": "end",
+            }
+        return {"bluebear_run": run, "messages": self._messages}
+
+
+def _subagent_run(outer: _Run) -> _Run:
+    # One session has one agent name and one owner, so a subagent takes the main agent's.
+    return {**outer, "subagent_id": str(uuid.uuid4()), "parent_subagent_id": outer["subagent_id"]}
+
+
+def _previous_run(state: State) -> _Run | None:
+    """The thread's last run, unless it was a subagent's, whose session belongs to another agent."""
+    run = state.get("bluebear_run")
+    return run if run is not None and not run["subagent_id"] else None
+
+
+@contextmanager
+def _tool_of(run: _Run) -> Iterator[None]:
+    token = _outer_run.set(run)
+    try:
+        yield
+    finally:
+        _outer_run.reset(token)
+
+
+def _reports_stop(run: _Run) -> bool:
+    # A subagent's stop would end the main agent's prompt.
+    return not run["prompt_blocked"] and not run["subagent_id"]
+
+
+def _stop_reason(error: Exception) -> str | None:
+    """None when the run goes on, such as in another graph."""
+    if isinstance(error, GraphInterrupt):
+        return "interrupted"
+    return None if isinstance(error, GraphBubbleUp) else "error"
 
 
 def _new_prompts(messages: list[AnyMessage]) -> list[HumanMessage]:

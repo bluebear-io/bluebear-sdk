@@ -112,7 +112,7 @@ wheels = [
 
 [[package]]
 name = "bluebear-langchain"
-version = "0.1.0"
+version = "0.0.0"
 source = { editable = "bluebear-langchain" }
 dependencies = [
     { name = "bluebear-sdk" },
@@ -127,7 +127,7 @@ requires-dist = [
 
 [[package]]
 name = "bluebear-sdk"
-version = "0.1.0"
+version = "0.0.0"
 source = { editable = "bluebear-sdk" }
 
 [[package]]

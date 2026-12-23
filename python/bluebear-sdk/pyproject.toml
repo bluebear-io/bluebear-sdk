@@ -1,11 +1,17 @@
 [project]
 name = "bluebear-sdk"
-version = "0.1.0"
+version = "0.0.0"
 description = "Report what your AI agent does to Bluebear, and get its decisions back"
+readme = "README.md"
 license = "MIT"
 authors = [{ name = "Bluebear Security" }]
 requires-python = ">=3.11"
 dependencies = []
+
+[project.urls]
+Homepage = "https://www.bluebear.io"
+Repository = "https://github.com/bluebear-io/bluebear-sdk"
+Changelog = "https://github.com/bluebear-io/bluebear-sdk/releases"
 
 [build-system]
 requires = ["hatchling==1.33.0"]

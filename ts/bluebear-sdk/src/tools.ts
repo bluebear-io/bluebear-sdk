@@ -150,8 +150,9 @@ export class PreTool {
   async #ask(name: string, input: ToolInput, callId: string | undefined, does: Tool, cwd = ""): Promise<ToolCall> {
     const tool: AskedTool = { ...does, call_id: callId ?? randomUUID(), raw: { name, input: json(input) } };
     const workingDirectory = this.#context.path(cwd);
+    const { promptId } = this.#context;
     const hook = this.#context.hook("EVENT_TYPE_PRE_TOOL_CALL", { tool, working_directory: workingDirectory });
-    return new ToolCall(this.#context, tool, workingDirectory, input, await send("EVENT_TYPE_PRE_TOOL_CALL", hook));
+    return new ToolCall(this.#context, promptId, tool, workingDirectory, input, await send("EVENT_TYPE_PRE_TOOL_CALL", hook));
   }
 }
 
@@ -167,12 +168,22 @@ export class ToolCall {
   readonly #context: SessionContext;
   readonly #tool: AskedTool;
   readonly #workingDirectory: string;
+  readonly #promptId: string;
 
   /** @internal */
-  constructor(context: SessionContext, tool: AskedTool, workingDirectory: string, input: ToolInput, response: NativeHookResponse) {
+  constructor(
+    context: SessionContext,
+    promptId: string,
+    tool: AskedTool,
+    workingDirectory: string,
+    input: ToolInput,
+    response: NativeHookResponse,
+  ) {
     this.#context = context;
     this.#tool = tool;
     this.#workingDirectory = workingDirectory;
+    // The session can be on a later prompt when the tool ends.
+    this.#promptId = promptId;
     this.id = tool.call_id;
     this.blocked = response.block ?? false;
     this.reason = response.reason ?? "";
@@ -200,7 +211,7 @@ export class ToolCall {
       tool.raw.output = json(output);
     }
     if (!failed) addResult(tool, text);
-    const event: Event = { tool, working_directory: this.#workingDirectory, duration_ms: durationMs };
+    const event: Event = { tool, prompt_id: this.#promptId, working_directory: this.#workingDirectory, duration_ms: durationMs };
     const eventType = failed ? "EVENT_TYPE_POST_TOOL_CALL_FAILURE" : "EVENT_TYPE_POST_TOOL_CALL";
     const response = await send(eventType, this.#context.hook(eventType, event));
     return response.additional_context ?? "";

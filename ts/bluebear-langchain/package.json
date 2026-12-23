@@ -1,20 +1,22 @@
 {
-  "name": "bluebear-langchain",
-  "version": "0.1.0",
+  "name": "@bluebear-io/langchain",
+  "version": "0.0.0",
   "description": "Bluebear for LangChain agents",
   "license": "MIT",
   "author": "Bluebear Security",
   "repository": { "type": "git", "url": "git+https://github.com/bluebear-io/bluebear-sdk.git", "directory": "ts/bluebear-langchain" },
+  "homepage": "https://www.bluebear.io",
+  "publishConfig": { "access": "public" },
   "type": "module",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "files": ["dist", "!dist/.tsbuildinfo"],
   "engines": { "node": ">=20.19" },
   "dependencies": {
-    "bluebear-sdk": "^0.1.0",
+    "@bluebear-io/sdk": "0.0.0",
     "zod": "^3.25.76 || ^4"
   },
   "peerDependencies": {
     "@langchain/langgraph": "^1.4.18",
-    "langchain": "^1.6.0"
+    "langchain": "^1.6.3"
   }
 }

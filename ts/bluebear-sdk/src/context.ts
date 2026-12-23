@@ -11,6 +11,9 @@ export class SessionContext {
     readonly sessionId: string,
     readonly cwd: string,
     readonly model: string,
+    public promptId = "",
+    readonly subagentId = "",
+    readonly parentSubagentId = "",
   ) {}
 
   hook(eventType: EventType, fields: Event = {}): NativeHook {
@@ -20,6 +23,9 @@ export class SessionContext {
         agent: this.agent,
         agent_version: this.agentVersion,
         session_id: this.sessionId,
+        prompt_id: this.promptId,
+        subagent_id: this.subagentId,
+        parent_subagent_id: this.parentSubagentId,
         working_directory: this.cwd,
         workspace_root: this.cwd,
         model: this.model,

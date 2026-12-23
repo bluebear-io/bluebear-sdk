@@ -9,7 +9,7 @@ import type {
   ToolCall,
   ToolInput,
   WebFetchOptions,
-} from "bluebear-sdk";
+} from "@bluebear-io/sdk";
 
 import type { Result, ShellResult } from "./results.js";
 

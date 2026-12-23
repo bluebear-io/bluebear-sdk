@@ -66,7 +66,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 
 ## Pull Requests
 
-- Use a clear title that describes the change.
+- Write the title as a semantic commit. The changelog and the next version come from it; mark a breaking change with `!`, for example `feat(ts)!: rename result`.
 - Link the related issue when one exists, for example `Closes #123`.
 - Include test coverage notes or explain why tests were not added.
 - Ensure CI passes before requesting review.

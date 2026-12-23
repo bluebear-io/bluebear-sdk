@@ -1,5 +1,8 @@
-import { isGraphBubbleUp } from "@langchain/langgraph";
-import { type LLMResponseOptions, type LLMToolUse, type PreTool, type Session, type ToolCall, resumeSession, startSession } from "bluebear-sdk";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+
+import { isGraphBubbleUp, isGraphInterrupt } from "@langchain/langgraph";
+import { type LLMResponseOptions, type LLMToolUse, type PreTool, type Session, type ToolCall, resumeSession, startSession } from "@bluebear-io/sdk";
 import {
   AIMessage,
   type BaseMessage,
@@ -38,7 +41,10 @@ export interface MiddlewareOptions {
   /** The process's directory when not given. */
   cwd?: string;
   agentVersion?: string;
-  /** The member a background agent runs for. */
+  /**
+   * The member a background agent runs for. To set it for one run, pass
+   * `{ configurable: { bluebear_owner_email: ... } }` as the run's config.
+   */
   ownerEmail?: string;
 }
 
@@ -48,16 +54,31 @@ type RequestedCall = ToolCallRequest["toolCall"];
 // Kept in the checkpoint, so all the runs of a thread are one Bluebear session. LangChain keeps
 // state whose name starts with an underscore out of the agent's input and output.
 const stateSchema = z.object({
-  _bluebearSessionId: z.string().optional(),
-  _bluebearPromptBlocked: z.boolean().optional(),
+  _bluebearRun: z
+    .object({
+      agent: z.string(),
+      agentVersion: z.string().optional(),
+      ownerEmail: z.string().optional(),
+      sessionId: z.string(),
+      promptId: z.string(),
+      promptBlocked: z.boolean(),
+      subagentId: z.string().optional(),
+      parentSubagentId: z.string().optional(),
+    })
+    .optional(),
 });
 
 type State = z.infer<typeof stateSchema> & { messages: BaseMessage[] };
+/** Who and what a run's events are reported as. */
+type Run = NonNullable<State["_bluebearRun"]>;
+
+/** The run whose tool is executing. An agent that starts inside the tool is its subagent. */
+const outerRun = new AsyncLocalStorage<Run>();
 
 /**
  * Reports an agent's prompts, LLM turns and tool calls to Bluebear, and applies its decisions.
  *
- *     import * as bluebear from "bluebear-langchain";
+ *     import * as bluebear from "@bluebear-io/langchain";
  *
  *     bluebear.middleware("my-agent", {
  *       tools: {
@@ -75,14 +96,28 @@ type State = z.infer<typeof stateSchema> & { messages: BaseMessage[] };
  * `agent` is the name the console shows. A tool that is not in `tools` is reported by name, input
  * and output only, so no policy on commands, files or URLs applies to it. Put the middleware last in
  * `middleware: [...]`: it then checks the arguments the tool gets.
+ *
+ * An agent that a tool runs, with a middleware of its own, is reported as a subagent in the session
+ * of the agent that called the tool.
  */
 export function middleware(agent: string, options: MiddlewareOptions) {
   if (!agent) throw new Error("agent is required");
   const { tools, cwd = process.cwd(), agentVersion, ownerEmail } = options;
   const unmapped = new Set<string>();
 
-  function session(state: State): Session {
-    return resumeSession(agent, cwd, state._bluebearSessionId ?? "", { agentVersion, ownerEmail, model: modelOf(state.messages) });
+  // A run that was paused before the agent had this middleware has no session: the handler rejects
+  // its hooks, which lets the agent go on.
+  const unknownRun: Run = { agent, agentVersion, ownerEmail, sessionId: "", promptId: "", promptBlocked: false };
+
+  function session(state: State, run = state._bluebearRun ?? unknownRun): Session {
+    return resumeSession(run.agent, cwd, run.sessionId, { ...run, model: modelOf(state.messages) });
+  }
+
+  async function stop(state: State, reason: string | undefined): Promise<void> {
+    if (reason === undefined) return;
+    const run = state._bluebearRun ?? unknownRun;
+    // A subagent's stop would end the main agent's prompt.
+    if (!run.promptBlocked && !run.subagentId) await session(state, run).stop(reason);
   }
 
   async function ask(preTool: PreTool, { name, args, id }: RequestedCall): Promise<[ToolCall, Post]> {
@@ -111,8 +146,15 @@ export function middleware(agent: string, options: MiddlewareOptions) {
 
     beforeAgent: {
       canJumpTo: ["end"],
-      hook: async (state) => {
-        const current = state._bluebearSessionId ? session(state) : await startSession(agent, cwd, { agentVersion, ownerEmail });
+      hook: async (state, runtime) => {
+        const outer = outerRun.getStore();
+        // One session has one agent name and one owner, so a subagent takes the main agent's.
+        if (outer) return { _bluebearRun: { ...outer, subagentId: randomUUID(), parentSubagentId: outer.subagentId } };
+        const identity = { agentVersion, ownerEmail: runOwner(runtime.configurable) ?? ownerEmail };
+        const previous = state._bluebearRun;
+        // A subagent's session belongs to another agent.
+        const current =
+          previous && !previous.subagentId ? session(state, { ...previous, ...identity }) : await startSession(agent, cwd, identity);
         const messages: BaseMessage[] = [];
         let blockReason: string | undefined;
         for (const message of newPrompts(state.messages)) {
@@ -126,7 +168,8 @@ export function middleware(agent: string, options: MiddlewareOptions) {
             messages.push(withText(message, decision.text));
           }
         }
-        const update = { _bluebearSessionId: current.id, _bluebearPromptBlocked: blockReason !== undefined };
+        const promptBlocked = blockReason !== undefined;
+        const update = { _bluebearRun: { agent, ...identity, sessionId: current.id, promptId: current.promptId, promptBlocked } };
         if (blockReason === undefined) return { ...update, messages };
         return { ...update, messages: [...messages, new AIMessage(blockReason)], jumpTo: "end" as const };
       },
@@ -142,7 +185,16 @@ export function middleware(agent: string, options: MiddlewareOptions) {
     },
 
     afterAgent: async (state) => {
-      if (!state._bluebearPromptBlocked) await session(state).stop();
+      await stop(state, "");
+    },
+
+    wrapModelCall: async (request, handler) => {
+      try {
+        return await handler(request);
+      } catch (error) {
+        await stop(request.state, stopReason(error, request.runtime.signal));
+        throw error;
+      }
     },
 
     wrapToolCall: async (request, handler) => {
@@ -150,11 +202,17 @@ export function middleware(agent: string, options: MiddlewareOptions) {
       if (call.blocked) return blockedMessage(request.toolCall, call.reason);
       let output: Awaited<ReturnType<typeof handler>>;
       try {
-        output = await handler({ ...request, toolCall: { ...request.toolCall, args: call.input } });
+        output = await outerRun.run(request.state._bluebearRun ?? unknownRun, async () =>
+          handler({ ...request, toolCall: { ...request.toolCall, args: call.input } }),
+        );
       } catch (error) {
-        if (isGraphBubbleUp(error)) throw error; // a pause for a human, not a failure
-        await call.finished("", { error });
-        throw request.runtime.signal?.aborted ? error : recoverable(error, request.toolCall);
+        const { signal } = request.runtime;
+        const isPause = isGraphBubbleUp(error); // for a human, not a failure
+        if (!isPause) await call.finished("", { error });
+        // The model reads any other error, and the run goes on.
+        if (!isPause && !signal?.aborted) throw recoverable(error, request.toolCall);
+        await stop(request.state, stopReason(error, signal));
+        throw error;
       }
       if (!ToolMessage.isInstance(output)) {
         await call.finished();
@@ -163,6 +221,17 @@ export function middleware(agent: string, options: MiddlewareOptions) {
       return withContext(output, await finish(call, output, post));
     },
   });
+}
+
+/** Undefined when the run goes on, such as in another graph. */
+function stopReason(error: unknown, signal: AbortSignal | undefined): string | undefined {
+  if (isGraphInterrupt(error) || signal?.aborted) return "interrupted";
+  return isGraphBubbleUp(error) ? undefined : "error";
+}
+
+function runOwner(configurable: Record<string, unknown> | undefined): string | undefined {
+  const owner = configurable?.bluebear_owner_email;
+  return owner ? String(owner) : undefined;
 }
 
 function finish(call: ToolCall, message: ToolMessage, post: Post): Promise<string> {

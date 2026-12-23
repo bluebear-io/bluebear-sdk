@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from .generated.types import Event, EventType, NativeHook
 
 
-@dataclass(frozen=True)
+@dataclass
 class SessionContext:
     """What every hook of a session repeats."""
 
@@ -16,6 +16,9 @@ class SessionContext:
     session_id: str
     cwd: str
     model: str
+    prompt_id: str = ""
+    subagent_id: str = ""
+    parent_subagent_id: str = ""
 
     def hook(self, event_type: EventType, fields: Event | None = None) -> NativeHook:
         event: Event = {
@@ -23,6 +26,9 @@ class SessionContext:
             "agent": self.agent,
             "agent_version": self.agent_version,
             "session_id": self.session_id,
+            "prompt_id": self.prompt_id,
+            "subagent_id": self.subagent_id,
+            "parent_subagent_id": self.parent_subagent_id,
             "working_directory": self.cwd,
             "workspace_root": self.cwd,
             "model": self.model,
