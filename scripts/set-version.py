@@ -23,6 +23,8 @@ def main(tag: str) -> None:
     if not match:
         sys.exit(f"{tag} is not a release tag, such as v1.2.3")
     version, major, minor = match[1], int(match[2]), int(match[3])
+    if major == minor == 0:
+        sys.exit("versions start at 0.1.0: npm reads ^0.0.x as that exact version")
     # Until 1.0.0, a minor version can break. npm's ^ means the same.
     next_breaking = f"{major + 1}" if major else f"0.{minor + 1}"
 
@@ -34,4 +36,6 @@ def main(tag: str) -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: scripts/set-version.py v1.2.3")
     main(sys.argv[1])
