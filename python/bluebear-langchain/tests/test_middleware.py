@@ -5,15 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 from langchain.agents import create_agent
 from langchain.tools import tool
+from langchain_core.tools import StructuredTool
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command, interrupt
 
 import bluebear_langchain as bluebear
 from bluebear_sdk._transport import BINARY
@@ -23,7 +26,7 @@ import json, pathlib, sys
 home = pathlib.Path(__file__).parent
 hook = json.load(sys.stdin)
 with open(home / "hooks", "a") as hooks:
-    hooks.write(json.dumps(hook["event"]) + "\\n")
+    hooks.write(json.dumps({{**hook["event"], "owner_email": hook.get("owner_email", "")}}) + "\\n")
 event, response = hook["event"], {{}}
 command = event.get("tool", {{}}).get("shell", {{}}).get("command", "")
 if sys.argv[3] == "Prompt" and "secret" in event["prompt"]:
@@ -70,17 +73,21 @@ class Harness:
                 )
             },
             cwd="/work",
+            owner_email="default@acme.com",
         )
         self.checkpointer = InMemorySaver()
 
-    def ask(self, prompts: list[str], answers: list[AIMessage]) -> list[Any]:
-        agent: Any = create_agent(
-            Model(messages=iter(answers)), tools=[run, lookup], middleware=[self.middleware], checkpointer=self.checkpointer
-        )
-        state = {"messages": [HumanMessage(prompt) for prompt in prompts]}
-        config = {"configurable": {"thread_id": "t1"}}
-        result = asyncio.run(agent.ainvoke(state, config)) if self._use_async else agent.invoke(state, config)
+    def agent(self, answers: Iterator[AIMessage], tools: list[Any], **options: Any) -> Any:
+        return create_agent(Model(messages=answers), tools=tools, middleware=[self.middleware], **options)
+
+    def invoke(self, agent: Any, input: Any, **configurable: Any) -> list[Any]:
+        config = {"configurable": {"thread_id": "t1", **configurable}}
+        result = asyncio.run(agent.ainvoke(input, config)) if self._use_async else agent.invoke(input, config)
         return list(result["messages"])
+
+    def ask(self, prompts: list[str], answers: list[AIMessage], **configurable: Any) -> list[Any]:
+        agent = self.agent(iter(answers), [run, lookup], checkpointer=self.checkpointer)
+        return self.invoke(agent, {"messages": [HumanMessage(prompt) for prompt in prompts]}, **configurable)
 
     def hooks(self) -> list[dict[str, Any]]:
         return [json.loads(line) for line in (self._home / "hooks").read_text().splitlines()]
@@ -139,9 +146,79 @@ def test_a_tool_that_raises_is_reported_as_failed(harness: Harness) -> None:
     with pytest.raises(ValueError, match="lookup is down"):
         harness.ask(["look it up"], [_call("lookup", {"topic": "x"})])
 
-    last = harness.hooks()[-1]
-    assert last["event_type"] == "EVENT_TYPE_POST_TOOL_CALL_FAILURE"
-    assert last["tool"]["category"] == "TOOL_CATEGORY_OTHER"
+    post, stop = harness.hooks()[-2:]
+    assert post["event_type"] == "EVENT_TYPE_POST_TOOL_CALL_FAILURE"
+    assert post["tool"]["category"] == "TOOL_CATEGORY_OTHER"
+    assert (stop["event_type"], stop["stop_reason"]) == ("EVENT_TYPE_STOP", "error")
+
+
+def test_a_model_that_fails_ends_the_turn(harness: Harness) -> None:
+    def down() -> Iterator[AIMessage]:
+        raise ConnectionError("model is down")
+        yield
+
+    with pytest.raises(ConnectionError, match="model is down"):
+        harness.invoke(harness.agent(down(), [run]), {"messages": [HumanMessage("hello")]})
+
+    stop = harness.hooks()[-1]
+    assert (stop["event_type"], stop["stop_reason"]) == ("EVENT_TYPE_STOP", "error")
+
+
+def test_a_pause_for_a_human_is_reported_and_the_resumed_run_stays_on_the_prompt(harness: Harness) -> None:
+    @tool
+    def approve(what: str) -> str:
+        """Ask a human."""
+        return str(interrupt(what))
+
+    answers = iter([_call("approve", {"what": "deploy"}), AIMessage("deployed")])
+    agent = harness.agent(answers, [approve], checkpointer=harness.checkpointer)
+    harness.invoke(agent, {"messages": [HumanMessage("deploy")]}, bluebear_owner_email="dana@acme.com")
+    paused = harness.hooks()
+    assert (paused[-1]["event_type"], paused[-1]["stop_reason"]) == ("EVENT_TYPE_STOP", "interrupted")
+
+    messages = harness.invoke(agent, Command(resume="yes"))
+
+    assert messages[-1].text == "deployed"
+    hooks = harness.hooks()
+    assert hooks[-1]["event_type"] == "EVENT_TYPE_STOP" and "stop_reason" not in hooks[-1]
+    assert len({hook["prompt_id"] for hook in hooks[1:]}) == 1
+    assert {hook["owner_email"] for hook in hooks} == {"dana@acme.com"}
+
+
+def test_each_run_can_have_its_own_owner(harness: Harness) -> None:
+    harness.ask(["one"], [AIMessage("1")], bluebear_owner_email="dana@acme.com")
+    harness.ask(["two"], [AIMessage("2")])
+
+    owners = {hook["prompt"]: hook["owner_email"] for hook in harness.hooks() if "prompt" in hook}
+    assert owners == {"one": "dana@acme.com", "two": "default@acme.com"}
+
+
+def test_an_agent_that_a_tool_runs_is_a_subagent_in_the_same_session(harness: Harness) -> None:
+    def delegating(name: str, inner: Any) -> Any:
+        def delegate() -> str:
+            return str(inner.invoke({"messages": [HumanMessage("subtask")]})["messages"][-1].text)
+
+        async def adelegate() -> str:
+            return str((await inner.ainvoke({"messages": [HumanMessage("subtask")]}))["messages"][-1].text)
+
+        return StructuredTool.from_function(delegate, adelegate, name=name, description="Run another agent.")
+
+    leaf = harness.agent(iter([_call("run", {"command": "pwd"}, "leaf"), AIMessage("leaf done")]), [run])
+    middle = harness.agent(iter([_call("ask_leaf", {}, "middle"), AIMessage("middle done")]), [delegating("ask_leaf", leaf)])
+    main = harness.agent(iter([_call("ask_middle", {}, "main"), AIMessage("done")]), [delegating("ask_middle", middle)])
+
+    messages = harness.invoke(main, {"messages": [HumanMessage("go")]}, bluebear_owner_email="dana@acme.com")
+
+    assert messages[-1].text == "done"
+    hooks = harness.hooks()
+    types = [hook["event_type"].removeprefix("EVENT_TYPE_") for hook in hooks]
+    assert (types.count("SESSION_START"), types.count("PROMPT"), types.count("STOP")) == (1, 1, 1)
+    assert len({(hook["session_id"], hook["owner_email"]) for hook in hooks}) == 1
+    assert len({hook["prompt_id"] for hook in hooks[1:]}) == 1
+    calls = {hook["tool"]["call_id"]: hook for hook in hooks if hook["event_type"] == "EVENT_TYPE_PRE_TOOL_CALL"}
+    assert "subagent_id" not in calls["main"]
+    assert calls["middle"]["subagent_id"] and "parent_subagent_id" not in calls["middle"]
+    assert calls["leaf"]["parent_subagent_id"] == calls["middle"]["subagent_id"] != calls["leaf"]["subagent_id"]
 
 
 def test_a_command_that_post_says_failed_is_reported_as_failed(harness: Harness) -> None:

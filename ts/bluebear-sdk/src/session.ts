@@ -18,6 +18,15 @@ export interface StartSessionOptions extends SessionOptions {
   sessionId?: string;
 }
 
+export interface ResumeSessionOptions extends SessionOptions {
+  /** The session's `promptId` after its last prompt. When not given, the handler uses the session's open prompt. */
+  promptId?: string;
+  /** For a subagent, any unique id. The session id and `agent` are then the main agent's. */
+  subagentId?: string;
+  /** The subagent that started this one, if any. */
+  parentSubagentId?: string;
+}
+
 export interface PromptDecision {
   blocked: boolean;
   reason: string;
@@ -55,14 +64,14 @@ export async function startSession(agent: string, cwd: string, options: StartSes
 }
 
 /** Returns a session that was already started, here or in another process. */
-export function resumeSession(agent: string, cwd: string, sessionId: string, options: SessionOptions = {}): Session {
+export function resumeSession(agent: string, cwd: string, sessionId: string, options: ResumeSessionOptions = {}): Session {
   return new Session(sessionContext(agent, cwd, sessionId, options));
 }
 
-function sessionContext(agent: string, cwd: string, sessionId: string, options: SessionOptions): SessionContext {
+function sessionContext(agent: string, cwd: string, sessionId: string, options: ResumeSessionOptions): SessionContext {
   if (!agent) throw new Error("agent is required");
-  const { agentVersion = "", ownerEmail = "", model = "" } = options;
-  return new SessionContext(agent, agentVersion, ownerEmail, sessionId, path.resolve(cwd), model);
+  const { agentVersion = "", ownerEmail = "", model = "", promptId, subagentId, parentSubagentId } = options;
+  return new SessionContext(agent, agentVersion, ownerEmail, sessionId, path.resolve(cwd), model, promptId, subagentId, parentSubagentId);
 }
 
 export class Session {
@@ -77,16 +86,22 @@ export class Session {
     this.preTool = new PreTool(context);
   }
 
+  /** The id of the last prompt, which what follows is reported under. */
+  get promptId(): string {
+    return this.#context.promptId;
+  }
+
   async end(): Promise<void> {
     await this.#send("EVENT_TYPE_SESSION_END");
   }
 
-  /** Reports that the agent finished answering the prompt. */
+  /** Reports that the agent finished answering the prompt, or why it stopped before that. */
   async stop(reason = ""): Promise<void> {
     await this.#send("EVENT_TYPE_STOP", { stop_reason: reason });
   }
 
   async prompt(text: string): Promise<PromptDecision> {
+    this.#context.promptId = randomUUID();
     const response = await this.#send("EVENT_TYPE_PROMPT", { prompt: text });
     const rewritten = response.updated_prompt;
     if (!rewritten) return promptDecision(text, response);

@@ -179,7 +179,13 @@ class _ToolCallBase:
         self, output: Any, error: str | BaseException | None, stderr: str, exit_code: int, duration_ms: int
     ) -> NativeHook:
         tool = copy.deepcopy(self._event["tool"])
-        event: Event = {"tool": tool, "working_directory": self._event["working_directory"], "duration_ms": duration_ms}
+        event: Event = {
+            "tool": tool,
+            # The session can be on a later prompt by now.
+            "prompt_id": self._event["prompt_id"],
+            "working_directory": self._event["working_directory"],
+            "duration_ms": duration_ms,
+        }
         if error is not None:
             tool["raw"]["output"] = _json(str(error))
         elif "shell" in tool:

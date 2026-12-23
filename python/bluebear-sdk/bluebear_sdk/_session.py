@@ -32,10 +32,24 @@ def start_session(
 
 
 def resume_session(
-    agent: str, cwd: str | os.PathLike[str], session_id: str, *, agent_version: str = "", owner_email: str = "", model: str = ""
+    agent: str,
+    cwd: str | os.PathLike[str],
+    session_id: str,
+    *,
+    agent_version: str = "",
+    owner_email: str = "",
+    model: str = "",
+    prompt_id: str = "",
+    subagent_id: str = "",
+    parent_subagent_id: str = "",
 ) -> Session:
-    """Returns a session that was already started, here or in another process."""
-    return Session(_context(agent, cwd, session_id, agent_version, owner_email, model))
+    """Returns a session that was already started, here or in another process.
+
+    `prompt_id` is the session's `prompt_id` after its last prompt; when not given, the handler uses
+    the session's open prompt. For a subagent, `session_id` and `agent` are the main agent's,
+    `subagent_id` is any unique id, and `parent_subagent_id` is the subagent that started it, if any.
+    """
+    return Session(_context(agent, cwd, session_id, agent_version, owner_email, model, prompt_id, subagent_id, parent_subagent_id))
 
 
 async def start_async_session(
@@ -54,14 +68,31 @@ async def start_async_session(
 
 
 def resume_async_session(
-    agent: str, cwd: str | os.PathLike[str], session_id: str, *, agent_version: str = "", owner_email: str = "", model: str = ""
+    agent: str,
+    cwd: str | os.PathLike[str],
+    session_id: str,
+    *,
+    agent_version: str = "",
+    owner_email: str = "",
+    model: str = "",
+    prompt_id: str = "",
+    subagent_id: str = "",
+    parent_subagent_id: str = "",
 ) -> AsyncSession:
     """The async form of `resume_session`. It sends nothing, so there is nothing to await."""
-    return AsyncSession(_context(agent, cwd, session_id, agent_version, owner_email, model))
+    return AsyncSession(_context(agent, cwd, session_id, agent_version, owner_email, model, prompt_id, subagent_id, parent_subagent_id))
 
 
 def _context(
-    agent: str, cwd: str | os.PathLike[str], session_id: str, agent_version: str, owner_email: str, model: str
+    agent: str,
+    cwd: str | os.PathLike[str],
+    session_id: str,
+    agent_version: str,
+    owner_email: str,
+    model: str,
+    prompt_id: str = "",
+    subagent_id: str = "",
+    parent_subagent_id: str = "",
 ) -> SessionContext:
     if not agent:
         raise ValueError("agent is required")
@@ -72,6 +103,9 @@ def _context(
         session_id=session_id,
         cwd=os.path.abspath(cwd),
         model=model,
+        prompt_id=prompt_id,
+        subagent_id=subagent_id,
+        parent_subagent_id=parent_subagent_id,
     )
 
 
@@ -89,6 +123,11 @@ class _SessionBase:
     def __init__(self, context: SessionContext) -> None:
         self._context = context
         self.id = context.session_id
+
+    @property
+    def prompt_id(self) -> str:
+        """The id of the last prompt, which what follows is reported under."""
+        return self._context.prompt_id
 
     def _prompt(self, text: str) -> NativeHook:
         return self._context.hook("EVENT_TYPE_PROMPT", {"prompt": text})
@@ -127,10 +166,11 @@ class Session(_SessionBase):
         transport.send(self._context.hook("EVENT_TYPE_SESSION_END"))
 
     def stop(self, reason: str = "") -> None:
-        """Reports that the agent finished answering the prompt."""
+        """Reports that the agent finished answering the prompt, or why it stopped before that."""
         transport.send(self._context.hook("EVENT_TYPE_STOP", {"stop_reason": reason}))
 
     def prompt(self, text: str) -> PromptDecision:
+        self._context.prompt_id = str(uuid.uuid4())
         response = transport.send(self._prompt(text))
         rewritten = response.get("updated_prompt")
         if not rewritten:
@@ -169,10 +209,11 @@ class AsyncSession(_SessionBase):
         await transport.asend(self._context.hook("EVENT_TYPE_SESSION_END"))
 
     async def stop(self, reason: str = "") -> None:
-        """Reports that the agent finished answering the prompt."""
+        """Reports that the agent finished answering the prompt, or why it stopped before that."""
         await transport.asend(self._context.hook("EVENT_TYPE_STOP", {"stop_reason": reason}))
 
     async def prompt(self, text: str) -> PromptDecision:
+        self._context.prompt_id = str(uuid.uuid4())
         response = await transport.asend(self._prompt(text))
         rewritten = response.get("updated_prompt")
         if not rewritten:
