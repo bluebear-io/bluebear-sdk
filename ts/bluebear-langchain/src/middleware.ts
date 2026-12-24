@@ -190,7 +190,12 @@ export function middleware(agent: string, options: MiddlewareOptions) {
 
     wrapModelCall: async (request, handler) => {
       try {
-        return await handler(request);
+        const message = await handler(request);
+        if (AIMessage.isInstance(message) && !modelOf([message])) {
+          const name = await requestedModel(request.model, request.runtime.configurable);
+          if (name) message.response_metadata = { ...message.response_metadata, model_name: name };
+        }
+        return message;
       } catch (error) {
         // An outer middleware can still retry. The run then goes on, on the same prompt, to its own stop.
         await stop(request.state, stopReason(error, request.runtime.signal));
@@ -319,6 +324,18 @@ function withText(message: HumanMessage, text: string): HumanMessage {
 function modelOf(messages: BaseMessage[]): string {
   const metadata = messages.findLast((message) => AIMessage.isInstance(message))?.response_metadata as Record<string, unknown> | undefined;
   return String(metadata?.model_name || metadata?.model || "");
+}
+
+/** Gets the name from the model's client, as some providers' answers, such as Bedrock's, do not have it. */
+async function requestedModel(model: any, configurable: Record<string, unknown> | undefined): Promise<string | undefined> {
+  try {
+    // `initChatModel` returns a wrapper that does not know the name.
+    const client = model._getModelInstance ? await model._getModelInstance({ configurable }) : model;
+    return client.getLsParams?.({}).ls_model_name;
+  } catch (error) {
+    console.warn(`Bluebear could not get the model's name: ${errorName(error)}`);
+    return undefined;
+  }
 }
 
 function thinkingOf(message: AIMessage): string {

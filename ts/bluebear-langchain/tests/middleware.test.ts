@@ -107,6 +107,22 @@ test("a run is reported, and the command Bluebear returned is run", async () => 
   assert.equal(events[3].tool.raw.name, "run");
 });
 
+test("the model is reported when its answer does not name it", async () => {
+  const model = fakeModel().respond(call("run", { command: "ls" })).respond(new AIMessage("done"));
+  model.getLsParams = () => ({ ls_model_type: "chat", ls_model_name: "acme-large" });
+  const middleware = [bluebear.middleware("acme", { tools: { run: runMapping } })];
+  await createAgent({ model, tools: [run], middleware }).invoke(prompt("list files"));
+
+  const models = hooks().map((event) => [event.event_type.replace("EVENT_TYPE_", ""), event.model]);
+  assert.deepEqual(models.slice(2), [
+    ["LLM_RESPONSE", "acme-large"],
+    ["PRE_TOOL_CALL", "acme-large"],
+    ["POST_TOOL_CALL", "acme-large"],
+    ["LLM_RESPONSE", "acme-large"],
+    ["STOP", "acme-large"],
+  ]);
+});
+
 test("a blocked tool does not run, and the model reads why", async () => {
   const messages = await ask(["clean up"], [call("run", { command: "rm -rf x" }), new AIMessage("ok")]);
 
