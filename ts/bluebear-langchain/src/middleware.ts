@@ -104,6 +104,7 @@ export function middleware(agent: string, options: MiddlewareOptions) {
   if (!agent) throw new Error("agent is required");
   const { tools, cwd = process.cwd(), agentVersion, ownerEmail } = options;
   const unmapped = new Set<string>();
+  let warnedOfModel = false;
 
   // A run that was paused before the agent had this middleware has no session: the handler rejects
   // its hooks, which lets the agent go on.
@@ -118,6 +119,21 @@ export function middleware(agent: string, options: MiddlewareOptions) {
     const run = state._bluebearRun ?? unknownRun;
     // A subagent's stop would end the main agent's prompt.
     if (!run.promptBlocked && !run.subagentId) await session(state, run).stop(reason);
+  }
+
+  async function nameModel(message: AIMessage, model: unknown, configurable: Record<string, unknown> = {}): Promise<void> {
+    let reason = "its client does not have it";
+    try {
+      const name = await requestedModel(model, configurable);
+      if (name) {
+        message.response_metadata = { ...message.response_metadata, model_name: name };
+        return;
+      }
+    } catch (error) {
+      reason = errorName(error);
+    }
+    if (!warnedOfModel) console.warn(`Bluebear does not get the model's name: ${reason}`);
+    warnedOfModel = true;
   }
 
   async function ask(preTool: PreTool, { name, args, id }: RequestedCall): Promise<[ToolCall, Post]> {
@@ -190,7 +206,9 @@ export function middleware(agent: string, options: MiddlewareOptions) {
 
     wrapModelCall: async (request, handler) => {
       try {
-        return await handler(request);
+        const message = await handler(request);
+        if (AIMessage.isInstance(message) && !modelOf([message])) await nameModel(message, request.model, request.runtime.configurable);
+        return message;
       } catch (error) {
         // An outer middleware can still retry. The run then goes on, on the same prompt, to its own stop.
         await stop(request.state, stopReason(error, request.runtime.signal));
@@ -319,6 +337,16 @@ function withText(message: HumanMessage, text: string): HumanMessage {
 function modelOf(messages: BaseMessage[]): string {
   const metadata = messages.findLast((message) => AIMessage.isInstance(message))?.response_metadata as Record<string, unknown> | undefined;
   return String(metadata?.model_name || metadata?.model || "");
+}
+
+/** Gets the name from the model's client, as some providers' answers, such as Bedrock's, do not have it. */
+async function requestedModel(model: any, configurable: Record<string, unknown>): Promise<string | undefined> {
+  if (!model._getModelInstance) return model.getLsParams?.({}).ls_model_name;
+  // `initChatModel` returns a wrapper, which keeps a client for each `configurable` it gets. The
+  // thread's ID, for one, would add a client for each thread.
+  const choice = Object.fromEntries(Object.entries(configurable).filter(([key]) => /(^|_)(model|modelProvider)$/.test(key)));
+  const client = await model._getModelInstance({ configurable: choice });
+  return client.getLsParams?.({}).ls_model_name;
 }
 
 function thinkingOf(message: AIMessage): string {
