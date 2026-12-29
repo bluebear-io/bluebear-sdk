@@ -165,6 +165,8 @@ export class ToolCall {
   readonly reason: string;
   /** Set on a blocked shell command that policy sends to a LangChain sandbox: run it there, not on this machine. */
   readonly langchainSandboxMode: LangchainSandboxMode | undefined;
+  /** The shell command Bluebear was asked about. Empty for a call that is not a shell command. */
+  readonly command: string;
   /** The input to run the tool with: the agent's, or Bluebear's version of it. */
   readonly input: ToolInput;
   readonly #context: SessionContext;
@@ -190,6 +192,7 @@ export class ToolCall {
     this.blocked = response.block ?? false;
     this.reason = response.reason ?? "";
     this.langchainSandboxMode = response.langchain_sandbox_mode;
+    this.command = tool.shell?.command ?? "";
     this.input = updatedInput(response) ?? { ...input };
   }
 

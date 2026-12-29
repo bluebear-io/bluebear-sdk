@@ -85,7 +85,7 @@ class NativeHookResponse(TypedDict, total=False):
     # Added to what the model reads after the tool's result.
     additional_context: str
     # Set only with block, for a shell command that policy sends to a LangChain sandbox. The agent must not
-    # run it on the machine; it may run it in a sandbox as the mode says.
+    # run it on the machine, except as the mode says.
     langchain_sandbox_mode: LangchainSandboxMode
 
 

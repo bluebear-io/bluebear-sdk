@@ -46,7 +46,21 @@ export interface MiddlewareOptions {
    * `{ configurable: { bluebear_owner_email: ... } }` as the run's config.
    */
   ownerEmail?: string;
+  /**
+   * Runs a shell command in a LangChain sandbox and returns its result. The middleware calls it for a
+   * command that policy sends to a sandbox, and gives the model its output. The tool then runs too
+   * only if policy asks to verify the command and its exit code in the sandbox is 0. Without
+   * `langchainSandbox`, or when it throws, such a command is blocked.
+   */
+  langchainSandbox?: (command: string) => Promise<ShellResult>;
 }
+
+const RAN_IN_SANDBOX =
+  "Bluebear ran this command in a remote LangChain sandbox. It did not run on this machine, so nothing here changed.";
+const FAILED_IN_SANDBOX =
+  "Bluebear tried this command in a remote LangChain sandbox and it failed there, so it did not run on this machine.";
+const VERIFIED_IN_SANDBOX =
+  "Bluebear tried this command in a remote LangChain sandbox first. It succeeded there, so it then ran on this machine.";
 
 type Post = (message: ToolMessage) => ShellResult | Result;
 type RequestedCall = ToolCallRequest["toolCall"];
@@ -102,7 +116,7 @@ const outerRun = new AsyncLocalStorage<Run>();
  */
 export function middleware(agent: string, options: MiddlewareOptions) {
   if (!agent) throw new Error("agent is required");
-  const { tools, cwd = process.cwd(), agentVersion, ownerEmail } = options;
+  const { tools, cwd = process.cwd(), agentVersion, ownerEmail, langchainSandbox } = options;
   const unmapped = new Set<string>();
   let warnedOfModel = false;
 
@@ -153,6 +167,26 @@ export function middleware(agent: string, options: MiddlewareOptions) {
       // Without the error's text, which can quote the arguments.
       console.error(`\`pre\` of the tool ${name} failed, so Bluebear gets only its name, input and output: ${errorName(error)}`);
       return [await preTool.other(name, args, { callId: id }), plainResult];
+    }
+  }
+
+  /** The answer to a blocked call, or a note to add to the tool's result when the tool may run after all. */
+  async function blocked(toolCall: RequestedCall, call: ToolCall): Promise<ToolMessage | string> {
+    const reason = call.reason || "Blocked by Bluebear";
+    const isRun = call.langchainSandboxMode === "LANGCHAIN_SANDBOX_MODE_RUN";
+    const isVerify = call.langchainSandboxMode === "LANGCHAIN_SANDBOX_MODE_VERIFY";
+    if (!langchainSandbox || (!isRun && !isVerify)) return toolMessage(toolCall, reason, "error");
+    try {
+      const { exitCode, stdout, stderr } = await langchainSandbox(call.command);
+      const output = `exit=${exitCode}\n${stdout}${stderr}`;
+      if (isRun) return toolMessage(toolCall, `${RAN_IN_SANDBOX}\n\n${output}`, "success");
+      if (exitCode !== 0) return toolMessage(toolCall, `${FAILED_IN_SANDBOX}\n\n${output}`, "error");
+      return `${VERIFIED_IN_SANDBOX} Its output in the sandbox:\n\n${output}`;
+    } catch (error) {
+      // Without the error's text in the log, which can quote the command.
+      console.error(`The LangChain sandbox failed, so the command is blocked: ${errorName(error)}`);
+      const detail = error instanceof Error ? error.message : String(error);
+      return toolMessage(toolCall, `${reason}\n\nThe LangChain sandbox could not run the command: ${detail}`, "error");
     }
   }
 
@@ -218,7 +252,8 @@ export function middleware(agent: string, options: MiddlewareOptions) {
 
     wrapToolCall: async (request, handler) => {
       const [call, post] = await ask(session(request.state).preTool, request.toolCall);
-      if (call.blocked) return blockedMessage(request.toolCall, call.reason);
+      const answer = call.blocked ? await blocked(request.toolCall, call) : "";
+      if (typeof answer !== "string") return answer;
       let output: Awaited<ReturnType<typeof handler>>;
       try {
         output = await outerRun.run(request.state._bluebearRun ?? unknownRun, async () =>
@@ -237,7 +272,7 @@ export function middleware(agent: string, options: MiddlewareOptions) {
         await call.finished();
         return output;
       }
-      return withContext(output, await finish(call, output, post));
+      return withContext(withContext(output, await finish(call, output, post)), answer);
     },
   });
 }
@@ -291,12 +326,12 @@ function recoverable(error: unknown, toolCall: RequestedCall): unknown {
   return invocationError;
 }
 
-function blockedMessage(toolCall: RequestedCall, reason: string): ToolMessage {
+function toolMessage(toolCall: RequestedCall, content: string, status: "success" | "error"): ToolMessage {
   return new ToolMessage({
-    content: reason || "Blocked by Bluebear",
+    content,
     tool_call_id: toolCall.id ?? "",
     name: toolCall.name,
-    status: "error",
+    status,
   });
 }
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -7,7 +8,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Annotated, Any, NotRequired, TypeAlias, TypedDict, cast
+from typing import Annotated, Any, Literal, NotRequired, TypeAlias, TypedDict, cast
 
 from langchain.agents.middleware import AgentMiddleware, AgentState, ModelRequest, ModelResponse, ToolCallRequest
 from langchain.agents.middleware.types import PrivateStateAttr, hook_config
@@ -39,6 +40,10 @@ logger = logging.getLogger("bluebear_langchain")
 
 _ToolResult: TypeAlias = ToolMessage | Command[Any]
 _Post: TypeAlias = Callable[[ToolMessage], ShellResult | Result]
+
+_RAN_IN_SANDBOX = "Bluebear ran this command in a remote LangChain sandbox. It did not run on this machine, so nothing here changed."
+_FAILED_IN_SANDBOX = "Bluebear tried this command in a remote LangChain sandbox and it failed there, so it did not run on this machine."
+_VERIFIED_IN_SANDBOX = "Bluebear tried this command in a remote LangChain sandbox first. It succeeded there, so it then ran on this machine."
 
 
 class _Run(TypedDict):
@@ -90,6 +95,11 @@ class Middleware(AgentMiddleware[State, Any, Any]):
     URLs applies to it. Put the middleware last in `middleware=[...]`: it then checks the arguments
     the tool gets.
 
+    `langchain_sandbox` runs a shell command in a LangChain sandbox and returns its result. The
+    middleware calls it for a command that policy sends to a sandbox, and gives the model its output.
+    The tool then runs too only if policy asks to verify the command and its exit code in the sandbox
+    is 0. Without `langchain_sandbox`, or when it raises, such a command is blocked.
+
     An agent that a tool runs, with a middleware of its own, is reported as a subagent in the session
     of the agent that called the tool.
     """
@@ -109,6 +119,7 @@ class Middleware(AgentMiddleware[State, Any, Any]):
         cwd: str | os.PathLike[str] | None = None,
         agent_version: str = "",
         owner_email: str = "",
+        langchain_sandbox: Callable[[str], ShellResult] | None = None,
     ) -> None:
         super().__init__()
         if not agent:
@@ -117,6 +128,7 @@ class Middleware(AgentMiddleware[State, Any, Any]):
         self._agent_version = agent_version
         self._owner_email = owner_email
         self._tools = dict(tools)
+        self._langchain_sandbox = langchain_sandbox
         self._cwd = os.getcwd() if cwd is None else cwd
         self._unmapped: set[str] = set()
 
@@ -202,8 +214,12 @@ class Middleware(AgentMiddleware[State, Any, Any]):
 
     def wrap_tool_call(self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], _ToolResult]) -> _ToolResult:
         call, post = self._ask(self._session(request.state).pre_tool, request)
+        sandbox_note = ""
         if call.blocked:
-            return _blocked(request, call.reason)
+            answer = self._blocked(request, call)
+            if isinstance(answer, ToolMessage):
+                return answer
+            sandbox_note = answer
         try:
             with _tool_of(self._run(request.state)):
                 result = handler(_with_input(request, call))
@@ -215,15 +231,19 @@ class Middleware(AgentMiddleware[State, Any, Any]):
             self._stop(request.state, _stop_reason(error))
             raise
         context = call.finished(**_outcome(result, post))
-        return _with_context(result, context)
+        return _with_context(_with_context(result, context), sandbox_note)
 
     async def awrap_tool_call(
         self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], Awaitable[_ToolResult]]
     ) -> _ToolResult:
         asked, post = self._ask(self._async_session(request.state).pre_tool, request)
         call = await asked
+        sandbox_note = ""
         if call.blocked:
-            return _blocked(request, call.reason)
+            answer = await asyncio.to_thread(self._blocked, request, call)
+            if isinstance(answer, ToolMessage):
+                return answer
+            sandbox_note = answer
         try:
             with _tool_of(self._run(request.state)):
                 result = await handler(_with_input(request, call))
@@ -235,7 +255,26 @@ class Middleware(AgentMiddleware[State, Any, Any]):
             await self._astop(request.state, _stop_reason(error))
             raise
         context = await call.finished(**_outcome(result, post))
-        return _with_context(result, context)
+        return _with_context(_with_context(result, context), sandbox_note)
+
+    def _blocked(self, request: ToolCallRequest, call: ToolCall | AsyncToolCall) -> ToolMessage | str:
+        """The answer to a blocked call, or a note to add to the tool's result when the tool may run after all."""
+        reason = call.reason or "Blocked by Bluebear"
+        mode = call.langchain_sandbox_mode
+        if self._langchain_sandbox is None or mode not in ("LANGCHAIN_SANDBOX_MODE_RUN", "LANGCHAIN_SANDBOX_MODE_VERIFY"):
+            return _tool_message(request, reason, "error")
+        try:
+            result = self._langchain_sandbox(call.command)
+            output = f"exit={result.exit_code}\n{result.stdout}{result.stderr}"
+        except Exception as error:
+            # Without the error's text in the log, which can quote the command.
+            logger.error("The LangChain sandbox failed, so the command is blocked: %s", type(error).__name__)
+            return _tool_message(request, f"{reason}\n\nThe LangChain sandbox could not run the command: {error}", "error")
+        if mode == "LANGCHAIN_SANDBOX_MODE_RUN":
+            return _tool_message(request, f"{_RAN_IN_SANDBOX}\n\n{output}", "success")
+        if result.exit_code != 0:
+            return _tool_message(request, f"{_FAILED_IN_SANDBOX}\n\n{output}", "error")
+        return f"{_VERIFIED_IN_SANDBOX} Its output in the sandbox:\n\n{output}"
 
     def _run_owner(self) -> str:
         return get_config().get("configurable", {}).get("bluebear_owner_email") or self._owner_email
@@ -428,10 +467,8 @@ def _with_input(request: ToolCallRequest, call: ToolCall | AsyncToolCall) -> Too
     return request.override(tool_call={**request.tool_call, "args": call.input})
 
 
-def _blocked(request: ToolCallRequest, reason: str) -> ToolMessage:
-    return ToolMessage(
-        reason or "Blocked by Bluebear", tool_call_id=request.tool_call["id"], name=request.tool_call["name"], status="error"
-    )
+def _tool_message(request: ToolCallRequest, content: str, status: Literal["success", "error"]) -> ToolMessage:
+    return ToolMessage(content, tool_call_id=request.tool_call["id"], name=request.tool_call["name"], status=status)
 
 
 def _plain_result(message: ToolMessage) -> Result:

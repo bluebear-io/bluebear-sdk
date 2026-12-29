@@ -20,6 +20,9 @@ let response = {};
 if (hook === "Prompt" && event.prompt.includes("secret")) response = { block: true, reason: "no secrets" };
 if (hook === "PreToolCall" && command.startsWith("rm")) response = { block: true, reason: "no deletes" };
 if (hook === "PreToolCall" && command === "ls") response = { updated_input: JSON.stringify({ command: "ls # checked" }) };
+const sandboxed = (mode) => ({ block: true, reason: "not here", langchain_sandbox_mode: mode });
+if (hook === "PreToolCall" && command.startsWith("npm")) response = sandboxed("LANGCHAIN_SANDBOX_MODE_RUN");
+if (hook === "PreToolCall" && command.startsWith("curl")) response = sandboxed("LANGCHAIN_SANDBOX_MODE_VERIFY");
 console.log(JSON.stringify(response));
 `;
 
@@ -41,6 +44,11 @@ const runMapping: bluebear.Tool = {
   post: (message) => bluebear.shellResult(message.text, { exitCode: message.text.includes("false") ? 3 : 0 }),
 };
 
+async function langchainSandbox(command: string): Promise<bluebear.ShellResult> {
+  if (command.includes("broken")) throw new Error("no sandbox");
+  return bluebear.shellResult(`sandboxed ${command}`, { exitCode: command.includes("fails") ? 4 : 0 });
+}
+
 const originalPath = process.env.PATH;
 let home: string;
 let checkpointer: MemorySaver;
@@ -60,7 +68,7 @@ afterEach(() => {
 function agentOf(answers: (AIMessage | Error)[], agentTools: any[], tools: Record<string, bluebear.Tool> = { run: runMapping }) {
   const model = fakeModel();
   for (const answer of answers) model.respond(answer);
-  const middleware = [bluebear.middleware("acme", { tools, ownerEmail: "default@acme.com" })];
+  const middleware = [bluebear.middleware("acme", { tools, ownerEmail: "default@acme.com", langchainSandbox })];
   return createAgent({ model, tools: agentTools, middleware, checkpointer });
 }
 
@@ -245,3 +253,23 @@ test("an agent that a tool runs is a subagent in the same session", async () => 
   assert.equal(pre("leaf").parent_subagent_id, pre("middle").subagent_id);
   assert.notEqual(pre("leaf").subagent_id, pre("middle").subagent_id);
 });
+
+for (const { command, status, ranHere, expected } of [
+  { command: "npm install x", status: "success", ranHere: false, expected: "exit=0\nsandboxed npm install x" },
+  { command: "npm fails", status: "success", ranHere: false, expected: "exit=4\nsandboxed npm fails" },
+  { command: "curl x", status: "success", ranHere: true, expected: "exit=0\nsandboxed curl x" },
+  { command: "curl fails", status: "error", ranHere: false, expected: "exit=4\nsandboxed curl fails" },
+  { command: "npm broken", status: "error", ranHere: false, expected: "no sandbox" },
+  { command: "curl broken", status: "error", ranHere: false, expected: "no sandbox" },
+  { command: "rm x", status: "error", ranHere: false, expected: "no deletes" },
+]) {
+  test(`policy decides where \`${command}\` runs`, async () => {
+    const call = { name: "run", args: { command }, id: "c1" };
+    const messages = await ask(["go"], [new AIMessage({ content: "", tool_calls: [call] }), new AIMessage("done")]);
+
+    const message = messages.find((message) => ToolMessage.isInstance(message));
+    assert.equal(message?.status, status);
+    assert.ok(message?.text.includes(expected), message?.text);
+    assert.equal(message?.text.includes(`ran ${command}`), ranHere);
+  });
+}

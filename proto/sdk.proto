@@ -27,7 +27,7 @@ message NativeHookResponse {
   // Added to what the model reads after the tool's result.
   string additional_context = 6;
   // Set only with block, for a shell command that policy sends to a LangChain sandbox. The agent must not
-  // run it on the machine; it may run it in a sandbox as the mode says.
+  // run it on the machine, except as the mode says.
   LangchainSandboxMode langchain_sandbox_mode = 7;
 }
 
@@ -35,7 +35,7 @@ enum LangchainSandboxMode {
   LANGCHAIN_SANDBOX_MODE_UNSPECIFIED = 0;
   // Run the command in the sandbox and use its output as the tool's result.
   LANGCHAIN_SANDBOX_MODE_RUN = 1;
-  // Run the command in the sandbox and report what it did, to decide whether to run it on the machine.
+  // Run the command in the sandbox first, and on the machine only if it succeeded there.
   LANGCHAIN_SANDBOX_MODE_VERIFY = 2;
 }
 

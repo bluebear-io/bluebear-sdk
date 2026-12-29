@@ -31,7 +31,7 @@ const (
 	LangchainSandboxMode_LANGCHAIN_SANDBOX_MODE_UNSPECIFIED LangchainSandboxMode = 0
 	// Run the command in the sandbox and use its output as the tool's result.
 	LangchainSandboxMode_LANGCHAIN_SANDBOX_MODE_RUN LangchainSandboxMode = 1
-	// Run the command in the sandbox and report what it did, to decide whether to run it on the machine.
+	// Run the command in the sandbox first, and on the machine only if it succeeded there.
 	LangchainSandboxMode_LANGCHAIN_SANDBOX_MODE_VERIFY LangchainSandboxMode = 2
 )
 
@@ -432,7 +432,7 @@ type NativeHookResponse struct {
 	// Added to what the model reads after the tool's result.
 	AdditionalContext string `protobuf:"bytes,6,opt,name=additional_context,json=additionalContext,proto3" json:"additional_context,omitempty"`
 	// Set only with block, for a shell command that policy sends to a LangChain sandbox. The agent must not
-	// run it on the machine; it may run it in a sandbox as the mode says.
+	// run it on the machine, except as the mode says.
 	LangchainSandboxMode LangchainSandboxMode `protobuf:"varint,7,opt,name=langchain_sandbox_mode,json=langchainSandboxMode,proto3,enum=sdk.LangchainSandboxMode" json:"langchain_sandbox_mode,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
