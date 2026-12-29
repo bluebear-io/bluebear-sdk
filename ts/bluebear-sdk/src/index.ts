@@ -14,3 +14,4 @@ export type {
   ToolInput,
   WebFetchOptions,
 } from "./tools.js";
+export type { LangchainSandboxMode } from "./generated/types.js";

@@ -25,6 +25,57 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type LangchainSandboxMode int32
+
+const (
+	LangchainSandboxMode_LANGCHAIN_SANDBOX_MODE_UNSPECIFIED LangchainSandboxMode = 0
+	// Run the command in the sandbox and use its output as the tool's result.
+	LangchainSandboxMode_LANGCHAIN_SANDBOX_MODE_RUN LangchainSandboxMode = 1
+	// Run the command in the sandbox and report what it did, to decide whether to run it on the machine.
+	LangchainSandboxMode_LANGCHAIN_SANDBOX_MODE_VERIFY LangchainSandboxMode = 2
+)
+
+// Enum value maps for LangchainSandboxMode.
+var (
+	LangchainSandboxMode_name = map[int32]string{
+		0: "LANGCHAIN_SANDBOX_MODE_UNSPECIFIED",
+		1: "LANGCHAIN_SANDBOX_MODE_RUN",
+		2: "LANGCHAIN_SANDBOX_MODE_VERIFY",
+	}
+	LangchainSandboxMode_value = map[string]int32{
+		"LANGCHAIN_SANDBOX_MODE_UNSPECIFIED": 0,
+		"LANGCHAIN_SANDBOX_MODE_RUN":         1,
+		"LANGCHAIN_SANDBOX_MODE_VERIFY":      2,
+	}
+)
+
+func (x LangchainSandboxMode) Enum() *LangchainSandboxMode {
+	p := new(LangchainSandboxMode)
+	*p = x
+	return p
+}
+
+func (x LangchainSandboxMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (LangchainSandboxMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_sdk_proto_enumTypes[0].Descriptor()
+}
+
+func (LangchainSandboxMode) Type() protoreflect.EnumType {
+	return &file_sdk_proto_enumTypes[0]
+}
+
+func (x LangchainSandboxMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use LangchainSandboxMode.Descriptor instead.
+func (LangchainSandboxMode) EnumDescriptor() ([]byte, []int) {
+	return file_sdk_proto_rawDescGZIP(), []int{0}
+}
+
 type EventType int32
 
 const (
@@ -79,11 +130,11 @@ func (x EventType) String() string {
 }
 
 func (EventType) Descriptor() protoreflect.EnumDescriptor {
-	return file_sdk_proto_enumTypes[0].Descriptor()
+	return file_sdk_proto_enumTypes[1].Descriptor()
 }
 
 func (EventType) Type() protoreflect.EnumType {
-	return &file_sdk_proto_enumTypes[0]
+	return &file_sdk_proto_enumTypes[1]
 }
 
 func (x EventType) Number() protoreflect.EnumNumber {
@@ -92,7 +143,7 @@ func (x EventType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use EventType.Descriptor instead.
 func (EventType) EnumDescriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{0}
+	return file_sdk_proto_rawDescGZIP(), []int{1}
 }
 
 type ToolCategory int32
@@ -188,11 +239,11 @@ func (x ToolCategory) String() string {
 }
 
 func (ToolCategory) Descriptor() protoreflect.EnumDescriptor {
-	return file_sdk_proto_enumTypes[1].Descriptor()
+	return file_sdk_proto_enumTypes[2].Descriptor()
 }
 
 func (ToolCategory) Type() protoreflect.EnumType {
-	return &file_sdk_proto_enumTypes[1]
+	return &file_sdk_proto_enumTypes[2]
 }
 
 func (x ToolCategory) Number() protoreflect.EnumNumber {
@@ -201,7 +252,7 @@ func (x ToolCategory) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ToolCategory.Descriptor instead.
 func (ToolCategory) EnumDescriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{1}
+	return file_sdk_proto_rawDescGZIP(), []int{2}
 }
 
 type ToolStatus int32
@@ -243,11 +294,11 @@ func (x ToolStatus) String() string {
 }
 
 func (ToolStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_sdk_proto_enumTypes[2].Descriptor()
+	return file_sdk_proto_enumTypes[3].Descriptor()
 }
 
 func (ToolStatus) Type() protoreflect.EnumType {
-	return &file_sdk_proto_enumTypes[2]
+	return &file_sdk_proto_enumTypes[3]
 }
 
 func (x ToolStatus) Number() protoreflect.EnumNumber {
@@ -256,7 +307,7 @@ func (x ToolStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ToolStatus.Descriptor instead.
 func (ToolStatus) EnumDescriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{2}
+	return file_sdk_proto_rawDescGZIP(), []int{3}
 }
 
 type ShellDialect int32
@@ -296,11 +347,11 @@ func (x ShellDialect) String() string {
 }
 
 func (ShellDialect) Descriptor() protoreflect.EnumDescriptor {
-	return file_sdk_proto_enumTypes[3].Descriptor()
+	return file_sdk_proto_enumTypes[4].Descriptor()
 }
 
 func (ShellDialect) Type() protoreflect.EnumType {
-	return &file_sdk_proto_enumTypes[3]
+	return &file_sdk_proto_enumTypes[4]
 }
 
 func (x ShellDialect) Number() protoreflect.EnumNumber {
@@ -309,7 +360,7 @@ func (x ShellDialect) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ShellDialect.Descriptor instead.
 func (ShellDialect) EnumDescriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{3}
+	return file_sdk_proto_rawDescGZIP(), []int{4}
 }
 
 // NativeHook is one hook of a custom agent, sent to `bluebear hook native <event>`.
@@ -380,8 +431,11 @@ type NativeHookResponse struct {
 	Notice string `protobuf:"bytes,5,opt,name=notice,proto3" json:"notice,omitempty"`
 	// Added to what the model reads after the tool's result.
 	AdditionalContext string `protobuf:"bytes,6,opt,name=additional_context,json=additionalContext,proto3" json:"additional_context,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Set only with block, for a shell command that policy sends to a LangChain sandbox. The agent must not
+	// run it on the machine; it may run it in a sandbox as the mode says.
+	LangchainSandboxMode LangchainSandboxMode `protobuf:"varint,7,opt,name=langchain_sandbox_mode,json=langchainSandboxMode,proto3,enum=sdk.LangchainSandboxMode" json:"langchain_sandbox_mode,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *NativeHookResponse) Reset() {
@@ -454,6 +508,13 @@ func (x *NativeHookResponse) GetAdditionalContext() string {
 		return x.AdditionalContext
 	}
 	return ""
+}
+
+func (x *NativeHookResponse) GetLangchainSandboxMode() LangchainSandboxMode {
+	if x != nil {
+		return x.LangchainSandboxMode
+	}
+	return LangchainSandboxMode_LANGCHAIN_SANDBOX_MODE_UNSPECIFIED
 }
 
 // Event is what the agent knows about the hook. The handler adds what only the machine knows.
@@ -2100,14 +2161,15 @@ const file_sdk_proto_rawDesc = "" +
 	"\x05event\x18\x01 \x01(\v2\n" +
 	".sdk.EventR\x05event\x12\x1f\n" +
 	"\vowner_email\x18\x02 \x01(\tR\n" +
-	"ownerEmail\"\xd5\x01\n" +
+	"ownerEmail\"\xa6\x02\n" +
 	"\x12NativeHookResponse\x12\x14\n" +
 	"\x05block\x18\x01 \x01(\bR\x05block\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12#\n" +
 	"\rupdated_input\x18\x03 \x01(\tR\fupdatedInput\x12%\n" +
 	"\x0eupdated_prompt\x18\x04 \x01(\tR\rupdatedPrompt\x12\x16\n" +
 	"\x06notice\x18\x05 \x01(\tR\x06notice\x12-\n" +
-	"\x12additional_context\x18\x06 \x01(\tR\x11additionalContext\"\xcf\a\n" +
+	"\x12additional_context\x18\x06 \x01(\tR\x11additionalContext\x12O\n" +
+	"\x16langchain_sandbox_mode\x18\a \x01(\x0e2\x19.sdk.LangchainSandboxModeR\x14langchainSandboxMode\"\xcf\a\n" +
 	"\x05Event\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
 	"\n" +
@@ -2243,7 +2305,11 @@ const file_sdk_proto_rawDesc = "" +
 	"\vsubagent_id\x18\x04 \x01(\tR\n" +
 	"subagentId\"\x1f\n" +
 	"\tSkillCall\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name*\xab\x02\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name*\x81\x01\n" +
+	"\x14LangchainSandboxMode\x12&\n" +
+	"\"LANGCHAIN_SANDBOX_MODE_UNSPECIFIED\x10\x00\x12\x1e\n" +
+	"\x1aLANGCHAIN_SANDBOX_MODE_RUN\x10\x01\x12!\n" +
+	"\x1dLANGCHAIN_SANDBOX_MODE_VERIFY\x10\x02*\xab\x02\n" +
 	"\tEventType\x12\x1a\n" +
 	"\x16EVENT_TYPE_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18EVENT_TYPE_SESSION_START\x10\x01\x12\x1a\n" +
@@ -2306,66 +2372,68 @@ func file_sdk_proto_rawDescGZIP() []byte {
 	return file_sdk_proto_rawDescData
 }
 
-var file_sdk_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_sdk_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
 var file_sdk_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_sdk_proto_goTypes = []any{
-	(EventType)(0),                // 0: sdk.EventType
-	(ToolCategory)(0),             // 1: sdk.ToolCategory
-	(ToolStatus)(0),               // 2: sdk.ToolStatus
-	(ShellDialect)(0),             // 3: sdk.ShellDialect
-	(*NativeHook)(nil),            // 4: sdk.NativeHook
-	(*NativeHookResponse)(nil),    // 5: sdk.NativeHookResponse
-	(*Event)(nil),                 // 6: sdk.Event
-	(*LLMToolUse)(nil),            // 7: sdk.LLMToolUse
-	(*Tool)(nil),                  // 8: sdk.Tool
-	(*RawToolCall)(nil),           // 9: sdk.RawToolCall
-	(*ShellCall)(nil),             // 10: sdk.ShellCall
-	(*FileOps)(nil),               // 11: sdk.FileOps
-	(*FileOp)(nil),                // 12: sdk.FileOp
-	(*FileRead)(nil),              // 13: sdk.FileRead
-	(*FileWrite)(nil),             // 14: sdk.FileWrite
-	(*FileEdit)(nil),              // 15: sdk.FileEdit
-	(*FileReplacement)(nil),       // 16: sdk.FileReplacement
-	(*FilePatch)(nil),             // 17: sdk.FilePatch
-	(*FileDelete)(nil),            // 18: sdk.FileDelete
-	(*FileMove)(nil),              // 19: sdk.FileMove
-	(*WebCalls)(nil),              // 20: sdk.WebCalls
-	(*WebCall)(nil),               // 21: sdk.WebCall
-	(*McpCall)(nil),               // 22: sdk.McpCall
-	(*SubagentCall)(nil),          // 23: sdk.SubagentCall
-	(*SkillCall)(nil),             // 24: sdk.SkillCall
-	(*timestamppb.Timestamp)(nil), // 25: google.protobuf.Timestamp
+	(LangchainSandboxMode)(0),     // 0: sdk.LangchainSandboxMode
+	(EventType)(0),                // 1: sdk.EventType
+	(ToolCategory)(0),             // 2: sdk.ToolCategory
+	(ToolStatus)(0),               // 3: sdk.ToolStatus
+	(ShellDialect)(0),             // 4: sdk.ShellDialect
+	(*NativeHook)(nil),            // 5: sdk.NativeHook
+	(*NativeHookResponse)(nil),    // 6: sdk.NativeHookResponse
+	(*Event)(nil),                 // 7: sdk.Event
+	(*LLMToolUse)(nil),            // 8: sdk.LLMToolUse
+	(*Tool)(nil),                  // 9: sdk.Tool
+	(*RawToolCall)(nil),           // 10: sdk.RawToolCall
+	(*ShellCall)(nil),             // 11: sdk.ShellCall
+	(*FileOps)(nil),               // 12: sdk.FileOps
+	(*FileOp)(nil),                // 13: sdk.FileOp
+	(*FileRead)(nil),              // 14: sdk.FileRead
+	(*FileWrite)(nil),             // 15: sdk.FileWrite
+	(*FileEdit)(nil),              // 16: sdk.FileEdit
+	(*FileReplacement)(nil),       // 17: sdk.FileReplacement
+	(*FilePatch)(nil),             // 18: sdk.FilePatch
+	(*FileDelete)(nil),            // 19: sdk.FileDelete
+	(*FileMove)(nil),              // 20: sdk.FileMove
+	(*WebCalls)(nil),              // 21: sdk.WebCalls
+	(*WebCall)(nil),               // 22: sdk.WebCall
+	(*McpCall)(nil),               // 23: sdk.McpCall
+	(*SubagentCall)(nil),          // 24: sdk.SubagentCall
+	(*SkillCall)(nil),             // 25: sdk.SkillCall
+	(*timestamppb.Timestamp)(nil), // 26: google.protobuf.Timestamp
 }
 var file_sdk_proto_depIdxs = []int32{
-	6,  // 0: sdk.NativeHook.event:type_name -> sdk.Event
-	25, // 1: sdk.Event.occurred_at:type_name -> google.protobuf.Timestamp
-	0,  // 2: sdk.Event.event_type:type_name -> sdk.EventType
-	8,  // 3: sdk.Event.tool:type_name -> sdk.Tool
-	7,  // 4: sdk.Event.llm_tool_uses:type_name -> sdk.LLMToolUse
-	9,  // 5: sdk.Tool.raw:type_name -> sdk.RawToolCall
-	1,  // 6: sdk.Tool.category:type_name -> sdk.ToolCategory
-	2,  // 7: sdk.Tool.status:type_name -> sdk.ToolStatus
-	10, // 8: sdk.Tool.shell:type_name -> sdk.ShellCall
-	11, // 9: sdk.Tool.files:type_name -> sdk.FileOps
-	20, // 10: sdk.Tool.web:type_name -> sdk.WebCalls
-	22, // 11: sdk.Tool.mcp:type_name -> sdk.McpCall
-	23, // 12: sdk.Tool.subagent:type_name -> sdk.SubagentCall
-	24, // 13: sdk.Tool.skill:type_name -> sdk.SkillCall
-	3,  // 14: sdk.ShellCall.dialect:type_name -> sdk.ShellDialect
-	12, // 15: sdk.FileOps.ops:type_name -> sdk.FileOp
-	13, // 16: sdk.FileOp.read:type_name -> sdk.FileRead
-	14, // 17: sdk.FileOp.write:type_name -> sdk.FileWrite
-	15, // 18: sdk.FileOp.edit:type_name -> sdk.FileEdit
-	17, // 19: sdk.FileOp.patch:type_name -> sdk.FilePatch
-	18, // 20: sdk.FileOp.delete:type_name -> sdk.FileDelete
-	19, // 21: sdk.FileOp.move:type_name -> sdk.FileMove
-	16, // 22: sdk.FileEdit.replacements:type_name -> sdk.FileReplacement
-	21, // 23: sdk.WebCalls.calls:type_name -> sdk.WebCall
-	24, // [24:24] is the sub-list for method output_type
-	24, // [24:24] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	7,  // 0: sdk.NativeHook.event:type_name -> sdk.Event
+	0,  // 1: sdk.NativeHookResponse.langchain_sandbox_mode:type_name -> sdk.LangchainSandboxMode
+	26, // 2: sdk.Event.occurred_at:type_name -> google.protobuf.Timestamp
+	1,  // 3: sdk.Event.event_type:type_name -> sdk.EventType
+	9,  // 4: sdk.Event.tool:type_name -> sdk.Tool
+	8,  // 5: sdk.Event.llm_tool_uses:type_name -> sdk.LLMToolUse
+	10, // 6: sdk.Tool.raw:type_name -> sdk.RawToolCall
+	2,  // 7: sdk.Tool.category:type_name -> sdk.ToolCategory
+	3,  // 8: sdk.Tool.status:type_name -> sdk.ToolStatus
+	11, // 9: sdk.Tool.shell:type_name -> sdk.ShellCall
+	12, // 10: sdk.Tool.files:type_name -> sdk.FileOps
+	21, // 11: sdk.Tool.web:type_name -> sdk.WebCalls
+	23, // 12: sdk.Tool.mcp:type_name -> sdk.McpCall
+	24, // 13: sdk.Tool.subagent:type_name -> sdk.SubagentCall
+	25, // 14: sdk.Tool.skill:type_name -> sdk.SkillCall
+	4,  // 15: sdk.ShellCall.dialect:type_name -> sdk.ShellDialect
+	13, // 16: sdk.FileOps.ops:type_name -> sdk.FileOp
+	14, // 17: sdk.FileOp.read:type_name -> sdk.FileRead
+	15, // 18: sdk.FileOp.write:type_name -> sdk.FileWrite
+	16, // 19: sdk.FileOp.edit:type_name -> sdk.FileEdit
+	18, // 20: sdk.FileOp.patch:type_name -> sdk.FilePatch
+	19, // 21: sdk.FileOp.delete:type_name -> sdk.FileDelete
+	20, // 22: sdk.FileOp.move:type_name -> sdk.FileMove
+	17, // 23: sdk.FileEdit.replacements:type_name -> sdk.FileReplacement
+	22, // 24: sdk.WebCalls.calls:type_name -> sdk.WebCall
+	25, // [25:25] is the sub-list for method output_type
+	25, // [25:25] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_sdk_proto_init() }
@@ -2394,7 +2462,7 @@ func file_sdk_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sdk_proto_rawDesc), len(file_sdk_proto_rawDesc)),
-			NumEnums:      4,
+			NumEnums:      5,
 			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   0,
