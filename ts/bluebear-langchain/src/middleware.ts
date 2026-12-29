@@ -175,11 +175,11 @@ export function middleware(agent: string, options: MiddlewareOptions) {
     const reason = call.reason || "Blocked by Bluebear";
     const isRun = call.langchainSandboxMode === "LANGCHAIN_SANDBOX_MODE_RUN";
     const isVerify = call.langchainSandboxMode === "LANGCHAIN_SANDBOX_MODE_VERIFY";
-    if (!langchainSandbox || (!isRun && !isVerify)) return toolMessage(toolCall, reason, "error");
+    if (!langchainSandbox || (!isRun && !isVerify) || !call.command) return toolMessage(toolCall, reason, "error");
     try {
       const { exitCode, stdout, stderr } = await langchainSandbox(call.command);
       const output = `exit=${exitCode}\n${stdout}${stderr}`;
-      if (isRun) return toolMessage(toolCall, `${RAN_IN_SANDBOX}\n\n${output}`, "success");
+      if (isRun) return toolMessage(toolCall, `${RAN_IN_SANDBOX}\n\n${output}`, exitCode ? "error" : "success");
       if (exitCode !== 0) return toolMessage(toolCall, `${FAILED_IN_SANDBOX}\n\n${output}`, "error");
       return `${VERIFIED_IN_SANDBOX} Its output in the sandbox:\n\n${output}`;
     } catch (error) {

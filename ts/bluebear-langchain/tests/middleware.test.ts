@@ -22,7 +22,7 @@ if (hook === "PreToolCall" && command.startsWith("rm")) response = { block: true
 if (hook === "PreToolCall" && command === "ls") response = { updated_input: JSON.stringify({ command: "ls # checked" }) };
 const sandboxed = (mode) => ({ block: true, reason: "not here", langchain_sandbox_mode: mode });
 if (hook === "PreToolCall" && command.startsWith("npm")) response = sandboxed("LANGCHAIN_SANDBOX_MODE_RUN");
-if (hook === "PreToolCall" && command.startsWith("curl")) response = sandboxed("LANGCHAIN_SANDBOX_MODE_VERIFY");
+if (hook === "PreToolCall" && JSON.stringify(event.tool).includes("curl")) response = sandboxed("LANGCHAIN_SANDBOX_MODE_VERIFY");
 console.log(JSON.stringify(response));
 `;
 
@@ -256,7 +256,7 @@ test("an agent that a tool runs is a subagent in the same session", async () => 
 
 for (const { command, status, ranHere, expected } of [
   { command: "npm install x", status: "success", ranHere: false, expected: "exit=0\nsandboxed npm install x" },
-  { command: "npm fails", status: "success", ranHere: false, expected: "exit=4\nsandboxed npm fails" },
+  { command: "npm fails", status: "error", ranHere: false, expected: "exit=4\nsandboxed npm fails" },
   { command: "curl x", status: "success", ranHere: true, expected: "exit=0\nsandboxed curl x" },
   { command: "curl fails", status: "error", ranHere: false, expected: "exit=4\nsandboxed curl fails" },
   { command: "npm broken", status: "error", ranHere: false, expected: "no sandbox" },
@@ -273,3 +273,9 @@ for (const { command, status, ranHere, expected } of [
     assert.equal(message?.text.includes(`ran ${command}`), ranHere);
   });
 }
+
+test("a call that is not a shell command is never sent to the sandbox", async () => {
+  const messages = await ask(["go"], [call("lookup", { topic: "curl" }), new AIMessage("done")]);
+
+  assert.deepEqual(toolMessages(messages).map((message) => [message.status, message.text]), [["error", "not here"]]);
+});

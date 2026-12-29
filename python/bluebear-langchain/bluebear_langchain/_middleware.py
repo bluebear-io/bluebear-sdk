@@ -261,7 +261,8 @@ class Middleware(AgentMiddleware[State, Any, Any]):
         """The answer to a blocked call, or a note to add to the tool's result when the tool may run after all."""
         reason = call.reason or "Blocked by Bluebear"
         mode = call.langchain_sandbox_mode
-        if self._langchain_sandbox is None or mode not in ("LANGCHAIN_SANDBOX_MODE_RUN", "LANGCHAIN_SANDBOX_MODE_VERIFY"):
+        is_sandboxed = mode in ("LANGCHAIN_SANDBOX_MODE_RUN", "LANGCHAIN_SANDBOX_MODE_VERIFY")
+        if self._langchain_sandbox is None or not is_sandboxed or not call.command:
             return _tool_message(request, reason, "error")
         try:
             result = self._langchain_sandbox(call.command)
@@ -271,7 +272,7 @@ class Middleware(AgentMiddleware[State, Any, Any]):
             logger.error("The LangChain sandbox failed, so the command is blocked: %s", type(error).__name__)
             return _tool_message(request, f"{reason}\n\nThe LangChain sandbox could not run the command: {error}", "error")
         if mode == "LANGCHAIN_SANDBOX_MODE_RUN":
-            return _tool_message(request, f"{_RAN_IN_SANDBOX}\n\n{output}", "success")
+            return _tool_message(request, f"{_RAN_IN_SANDBOX}\n\n{output}", "error" if result.exit_code else "success")
         if result.exit_code != 0:
             return _tool_message(request, f"{_FAILED_IN_SANDBOX}\n\n{output}", "error")
         return f"{_VERIFIED_IN_SANDBOX} Its output in the sandbox:\n\n{output}"

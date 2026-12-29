@@ -37,7 +37,7 @@ if sys.argv[3] == "PreToolCall" and command == "ls":
     response = {{"updated_input": json.dumps({{"command": "ls # checked"}})}}
 if sys.argv[3] == "PreToolCall" and command.startswith("npm"):
     response = {{"block": True, "reason": "not here", "langchain_sandbox_mode": "LANGCHAIN_SANDBOX_MODE_RUN"}}
-if sys.argv[3] == "PreToolCall" and command.startswith("curl"):
+if sys.argv[3] == "PreToolCall" and "curl" in json.dumps(event["tool"]):
     response = {{"block": True, "reason": "not here", "langchain_sandbox_mode": "LANGCHAIN_SANDBOX_MODE_VERIFY"}}
 print(json.dumps(response))
 """
@@ -267,7 +267,7 @@ def test_a_missing_handler_does_not_break_the_agent(harness: Harness, monkeypatc
     ("command", "status", "ran_here", "expected"),
     [
         ("npm install x", "success", False, "exit=0\nsandboxed npm install x"),
-        ("npm fails", "success", False, "exit=4\nsandboxed npm fails"),
+        ("npm fails", "error", False, "exit=4\nsandboxed npm fails"),
         ("curl x", "success", True, "exit=0\nsandboxed curl x"),
         ("curl fails", "error", False, "exit=4\nsandboxed curl fails"),
         ("npm broken", "error", False, "no sandbox"),
@@ -285,3 +285,10 @@ def test_policy_decides_where_a_command_runs(
     assert expected in message.text
     assert (f"ran {command}" in message.text) == ran_here
     assert any("POST_TOOL_CALL" in hook["event_type"] for hook in harness.hooks()) == ran_here
+
+
+def test_a_call_that_is_not_a_shell_command_is_never_sent_to_the_sandbox(harness: Harness) -> None:
+    messages = harness.ask(["go"], [_call("lookup", {"topic": "curl"}), AIMessage("done")])
+
+    [message] = [message for message in messages if isinstance(message, ToolMessage)]
+    assert (message.status, message.text) == ("error", "not here")
