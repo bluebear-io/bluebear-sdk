@@ -18,6 +18,7 @@ from .generated.types import (
     FileReplacement,
     NativeHook,
     NativeHookResponse,
+    LangchainSandboxMode,
     ShellCall,
     SubagentCall,
     Tool,
@@ -172,6 +173,10 @@ class _ToolCallBase:
         self.id = self._event["tool"]["call_id"]
         self.blocked = response.get("block", False)
         self.reason = response.get("reason", "")
+        self.langchain_sandbox_mode: LangchainSandboxMode | None = response.get("langchain_sandbox_mode")
+        """Set on a blocked shell command that policy sends to a LangChain sandbox: run it there, not on this machine."""
+        self.command = self._event["tool"].get("shell", {}).get("command", "")
+        """The shell command Bluebear was asked about. Empty for a call that is not a shell command."""
         self.input: dict[str, Any] = _updated_input(response) or dict(input)
         """The input to run the tool with: the agent's, or Bluebear's version of it."""
 

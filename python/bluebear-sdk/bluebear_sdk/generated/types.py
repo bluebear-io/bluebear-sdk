@@ -4,6 +4,12 @@ from __future__ import annotations
 from typing import Any, Literal, TypedDict
 
 
+LangchainSandboxMode = Literal[
+    "LANGCHAIN_SANDBOX_MODE_RUN",
+    "LANGCHAIN_SANDBOX_MODE_VERIFY",
+]
+
+
 EventType = Literal[
     "EVENT_TYPE_SESSION_START",
     "EVENT_TYPE_SESSION_END",
@@ -78,6 +84,9 @@ class NativeHookResponse(TypedDict, total=False):
     notice: str
     # Added to what the model reads after the tool's result.
     additional_context: str
+    # Set only with block, for a shell command that policy sends to a LangChain sandbox. The agent must not
+    # run it on the machine, except as the mode says.
+    langchain_sandbox_mode: LangchainSandboxMode
 
 
 # Event is what the agent knows about the hook. The handler adds what only the machine knows.

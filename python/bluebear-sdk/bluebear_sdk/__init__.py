@@ -8,13 +8,14 @@ from ._session import (
     start_session,
 )
 from ._tools import AsyncToolCall, PreTool, ToolCall
-from .generated.types import FileReplacement, LLMToolUse, ToolCategory
+from .generated.types import FileReplacement, LLMToolUse, LangchainSandboxMode, ToolCategory
 
 __all__ = [
     "AsyncSession",
     "AsyncToolCall",
     "FileReplacement",
     "LLMToolUse",
+    "LangchainSandboxMode",
     "PreTool",
     "PromptDecision",
     "Session",
