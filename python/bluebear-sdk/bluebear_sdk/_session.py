@@ -42,14 +42,17 @@ def resume_session(
     prompt_id: str = "",
     subagent_id: str = "",
     parent_subagent_id: str = "",
+    has_langchain_sandbox: bool = False,
 ) -> Session:
     """Returns a session that was already started, here or in another process.
 
     `prompt_id` is the session's `prompt_id` after its last prompt; when not given, the handler uses
     the session's open prompt. For a subagent, `session_id` and `agent` are the main agent's,
     `subagent_id` is any unique id, and `parent_subagent_id` is the subagent that started it, if any.
+    Set `has_langchain_sandbox` when the agent runs each call's `langchain_sandbox_command` in a LangChain
+    sandbox and reports it with `langchain_sandbox_finished`. Without it, such calls are only blocked.
     """
-    return Session(_context(agent, cwd, session_id, agent_version, owner_email, model, prompt_id, subagent_id, parent_subagent_id))
+    return Session(_context(agent, cwd, session_id, agent_version, owner_email, model, prompt_id, subagent_id, parent_subagent_id, has_langchain_sandbox))
 
 
 async def start_async_session(
@@ -78,9 +81,10 @@ def resume_async_session(
     prompt_id: str = "",
     subagent_id: str = "",
     parent_subagent_id: str = "",
+    has_langchain_sandbox: bool = False,
 ) -> AsyncSession:
     """The async form of `resume_session`. It sends nothing, so there is nothing to await."""
-    return AsyncSession(_context(agent, cwd, session_id, agent_version, owner_email, model, prompt_id, subagent_id, parent_subagent_id))
+    return AsyncSession(_context(agent, cwd, session_id, agent_version, owner_email, model, prompt_id, subagent_id, parent_subagent_id, has_langchain_sandbox))
 
 
 def _context(
@@ -93,6 +97,7 @@ def _context(
     prompt_id: str = "",
     subagent_id: str = "",
     parent_subagent_id: str = "",
+    has_langchain_sandbox: bool = False,
 ) -> SessionContext:
     if not agent:
         raise ValueError("agent is required")
@@ -106,6 +111,7 @@ def _context(
         prompt_id=prompt_id,
         subagent_id=subagent_id,
         parent_subagent_id=parent_subagent_id,
+        has_langchain_sandbox=has_langchain_sandbox,
     )
 
 

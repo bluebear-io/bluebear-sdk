@@ -48,19 +48,15 @@ export interface MiddlewareOptions {
   ownerEmail?: string;
   /**
    * Runs a shell command in a LangChain sandbox and returns its result. The middleware calls it for a
-   * command that policy sends to a sandbox, and gives the model its output. The tool then runs too
-   * only if policy asks to verify the command and its exit code in the sandbox is 0. Without
-   * `langchainSandbox`, or when it throws, such a command is blocked.
+   * command that policy sends to a sandbox, with that command wrapped to run under Bluebear's rules,
+   * and gives the model its output. The tool then runs too only if policy asks to verify the command,
+   * and it succeeded in the sandbox and broke no rule. Without `langchainSandbox`, or when it throws,
+   * such a command is blocked. The sandbox must have tuxblock at /usr/local/bin/tuxblock and run
+   * commands as root in a directory that a normal user owns: the command runs as that user. Its stdout
+   * must keep the last 20,000 characters, where Bluebear's report is.
    */
   langchainSandbox?: (command: string) => Promise<ShellResult>;
 }
-
-const RAN_IN_SANDBOX =
-  "Bluebear ran this command in a remote LangChain sandbox. It did not run on this machine, so nothing here changed.";
-const FAILED_IN_SANDBOX =
-  "Bluebear tried this command in a remote LangChain sandbox and it failed there, so it did not run on this machine.";
-const VERIFIED_IN_SANDBOX =
-  "Bluebear tried this command in a remote LangChain sandbox first. It succeeded there, so it then ran on this machine.";
 
 type Post = (message: ToolMessage) => ShellResult | Result;
 type RequestedCall = ToolCallRequest["toolCall"];
@@ -125,7 +121,11 @@ export function middleware(agent: string, options: MiddlewareOptions) {
   const unknownRun: Run = { agent, agentVersion, ownerEmail, sessionId: "", promptId: "", promptBlocked: false };
 
   function session(state: State, run = state._bluebearRun ?? unknownRun): Session {
-    return resumeSession(run.agent, cwd, run.sessionId, { ...run, model: modelOf(state.messages) });
+    return resumeSession(run.agent, cwd, run.sessionId, {
+      ...run,
+      model: modelOf(state.messages),
+      hasLangchainSandbox: langchainSandbox !== undefined,
+    });
   }
 
   async function stop(state: State, reason: string | undefined): Promise<void> {
@@ -170,18 +170,14 @@ export function middleware(agent: string, options: MiddlewareOptions) {
     }
   }
 
-  /** The answer to a blocked call, or a note to add to the tool's result when the tool may run after all. */
-  async function blocked(toolCall: RequestedCall, call: ToolCall): Promise<ToolMessage | string> {
+  /** How a blocked call ended in the sandbox, or the answer to it when it runs nowhere. */
+  async function inSandbox(toolCall: RequestedCall, call: ToolCall): Promise<ToolMessage | ShellResult> {
     const reason = call.reason || "Blocked by Bluebear";
-    const isRun = call.langchainSandboxMode === "LANGCHAIN_SANDBOX_MODE_RUN";
-    const isVerify = call.langchainSandboxMode === "LANGCHAIN_SANDBOX_MODE_VERIFY";
-    if (!langchainSandbox || (!isRun && !isVerify) || !call.command) return toolMessage(toolCall, reason, "error");
+    if (!langchainSandbox || !call.langchainSandboxCommand) return toolMessage(toolCall, reason, "error");
     try {
-      const { exitCode, stdout, stderr } = await langchainSandbox(call.command);
-      const output = `exit=${exitCode}\n${stdout}${stderr}`;
-      if (isRun) return toolMessage(toolCall, `${RAN_IN_SANDBOX}\n\n${output}`, exitCode ? "error" : "success");
-      if (exitCode !== 0) return toolMessage(toolCall, `${FAILED_IN_SANDBOX}\n\n${output}`, "error");
-      return `${VERIFIED_IN_SANDBOX} Its output in the sandbox:\n\n${output}`;
+      const outcome = await langchainSandbox(call.langchainSandboxCommand);
+      if (outcome?.kind !== "shell") throw new TypeError("langchainSandbox must return shellResult(...)");
+      return outcome;
     } catch (error) {
       // Without the error's text in the log, which can quote the command.
       console.error(`The LangChain sandbox failed, so the command is blocked: ${errorName(error)}`);
@@ -252,12 +248,21 @@ export function middleware(agent: string, options: MiddlewareOptions) {
 
     wrapToolCall: async (request, handler) => {
       const [call, post] = await ask(session(request.state).preTool, request.toolCall);
-      const answer = call.blocked ? await blocked(request.toolCall, call) : "";
-      if (typeof answer !== "string") return answer;
+      let { input } = call;
+      let sandboxNote = "";
+      if (call.blocked) {
+        const outcome = await inSandbox(request.toolCall, call);
+        if (ToolMessage.isInstance(outcome)) return outcome;
+        const { stdout, stderr, exitCode } = outcome;
+        const verdict = await call.langchainSandboxFinished(stdout, { stderr, exitCode });
+        if (!verdict.verified) return toolMessage(request.toolCall, verdict.message, verdict.failed ? "error" : "success");
+        input = verdict.input;
+        sandboxNote = verdict.message;
+      }
       let output: Awaited<ReturnType<typeof handler>>;
       try {
         output = await outerRun.run(request.state._bluebearRun ?? unknownRun, async () =>
-          handler({ ...request, toolCall: { ...request.toolCall, args: call.input } }),
+          handler({ ...request, toolCall: { ...request.toolCall, args: input } }),
         );
       } catch (error) {
         const { signal } = request.runtime;
@@ -272,7 +277,7 @@ export function middleware(agent: string, options: MiddlewareOptions) {
         await call.finished();
         return output;
       }
-      return withContext(withContext(output, await finish(call, output, post)), answer);
+      return withContext(withContext(output, await finish(call, output, post)), sandboxNote);
     },
   });
 }

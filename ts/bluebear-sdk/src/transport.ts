@@ -26,8 +26,17 @@ const HOOKS: Record<EventType, { name: string; timeoutMs: number }> = {
   EVENT_TYPE_LLM_RESPONSE: { name: "LLMResponse", timeoutMs: REPORT_TIMEOUT_MS },
 };
 
-export async function send(eventType: EventType, hook: NativeHook): Promise<NativeHookResponse> {
+export function send(eventType: EventType, hook: NativeHook): Promise<NativeHookResponse> {
   const { name, timeoutMs } = HOOKS[eventType];
+  return ask(name, timeoutMs, hook);
+}
+
+/** Its event is the one of the tool call's pre hook. */
+export function sendLangchainSandboxResult(hook: NativeHook): Promise<NativeHookResponse> {
+  return ask("LangchainSandboxResult", DECISION_TIMEOUT_MS, hook);
+}
+
+async function ask(name: string, timeoutMs: number, hook: NativeHook): Promise<NativeHookResponse> {
   try {
     const answer: unknown = JSON.parse(await run(name, JSON.stringify(withoutDefaults(hook)), timeoutMs));
     if (typeof answer !== "object" || answer === null || Array.isArray(answer)) {
@@ -37,7 +46,7 @@ export async function send(eventType: EventType, hook: NativeHook): Promise<Nati
   } catch (error) {
     // A JSON error quotes the handler's answer, which can quote the prompt.
     const reason = error instanceof SyntaxError ? "the Bluebear handler did not answer with JSON" : error;
-    console.error(`Bluebear did not check ${name}, so the agent goes on: ${reason}`);
+    console.error(`Bluebear did not check ${name}: ${reason}`);
     return {};
   }
 }

@@ -4,6 +4,8 @@ export type {
   CallOptions,
   FileReplacement,
   FinishedOptions,
+  LangchainSandboxOptions,
+  LangchainSandboxVerdict,
   OtherOptions,
   OtherToolCategory,
   PreTool,
