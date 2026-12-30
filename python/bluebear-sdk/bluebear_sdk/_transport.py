@@ -38,33 +38,34 @@ _HOOK_NAMES: dict[EventType, str] = {
 }
 
 
+_SANDBOX_RESULT_HOOK_NAME = "LangchainSandboxResult"
+
+
 def send(hook: NativeHook) -> NativeHookResponse:
-    event_type = hook["event"]["event_type"]
     try:
         completed = subprocess.run(
-            _command(event_type),
+            _command(hook),
             input=_encode(hook),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            timeout=_timeout(event_type),
+            timeout=_timeout(hook),
             check=False,
         )
         return _decode(completed.returncode, completed.stdout)
     except Exception as error:
-        return _fail_open(event_type, error)
+        return _fail_open(hook, error)
 
 
 async def asend(hook: NativeHook) -> NativeHookResponse:
-    event_type = hook["event"]["event_type"]
     try:
         process = await asyncio.create_subprocess_exec(
-            *_command(event_type),
+            *_command(hook),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
         try:
-            stdout, _ = await asyncio.wait_for(process.communicate(_encode(hook)), _timeout(event_type))
+            stdout, _ = await asyncio.wait_for(process.communicate(_encode(hook)), _timeout(hook))
         except BaseException:
             with contextlib.suppress(ProcessLookupError):
                 process.kill()
@@ -72,14 +73,20 @@ async def asend(hook: NativeHook) -> NativeHookResponse:
             raise
         return _decode(process.returncode, stdout)
     except Exception as error:
-        return _fail_open(event_type, error)
+        return _fail_open(hook, error)
 
 
-def _command(event_type: EventType) -> list[str]:
+def _command(hook: NativeHook) -> list[str]:
     binary = shutil.which(BINARY)
     if not binary:
         raise FileNotFoundError("the Bluebear handler is not installed")
-    return [binary, "hook", "native", _HOOK_NAMES[event_type]]
+    return [binary, "hook", "native", _name(hook)]
+
+
+def _name(hook: NativeHook) -> str:
+    if "langchain_sandbox_result" in hook:
+        return _SANDBOX_RESULT_HOOK_NAME
+    return _HOOK_NAMES[hook["event"]["event_type"]]
 
 
 def _encode(hook: NativeHook) -> bytes:
@@ -95,8 +102,8 @@ def _without_defaults(value: Any) -> Any:
     return value
 
 
-def _timeout(event_type: EventType) -> int:
-    return _DECISION_TIMEOUT_SECONDS if event_type in _DECISION_EVENTS else _REPORT_TIMEOUT_SECONDS
+def _timeout(hook: NativeHook) -> int:
+    return _DECISION_TIMEOUT_SECONDS if hook["event"]["event_type"] in _DECISION_EVENTS else _REPORT_TIMEOUT_SECONDS
 
 
 def _decode(returncode: int | None, stdout: bytes) -> NativeHookResponse:
@@ -108,7 +115,7 @@ def _decode(returncode: int | None, stdout: bytes) -> NativeHookResponse:
     return cast(NativeHookResponse, response)
 
 
-def _fail_open(event_type: EventType, error: Exception) -> NativeHookResponse:
+def _fail_open(hook: NativeHook, error: Exception) -> NativeHookResponse:
     # Without the traceback: a JSON error holds the handler's answer, which can quote the prompt.
-    logger.error("Bluebear did not check %s, so the agent goes on: %s: %s", _HOOK_NAMES[event_type], type(error).__name__, error)
+    logger.error("Bluebear did not check %s: %s: %s", _name(hook), type(error).__name__, error)
     return {}

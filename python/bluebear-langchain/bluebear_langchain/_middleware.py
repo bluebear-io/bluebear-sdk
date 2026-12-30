@@ -41,11 +41,6 @@ logger = logging.getLogger("bluebear_langchain")
 _ToolResult: TypeAlias = ToolMessage | Command[Any]
 _Post: TypeAlias = Callable[[ToolMessage], ShellResult | Result]
 
-_RAN_IN_SANDBOX = "Bluebear ran this command in a remote LangChain sandbox. It did not run on this machine, so nothing here changed."
-_FAILED_IN_SANDBOX = "Bluebear tried this command in a remote LangChain sandbox and it failed there, so it did not run on this machine."
-_VERIFIED_IN_SANDBOX = "Bluebear tried this command in a remote LangChain sandbox first. It succeeded there, so it then ran on this machine."
-
-
 class _Run(TypedDict):
     """Who and what a run's events are reported as."""
 
@@ -96,9 +91,12 @@ class Middleware(AgentMiddleware[State, Any, Any]):
     the tool gets.
 
     `langchain_sandbox` runs a shell command in a LangChain sandbox and returns its result. The
-    middleware calls it for a command that policy sends to a sandbox, and gives the model its output.
-    The tool then runs too only if policy asks to verify the command and its exit code in the sandbox
-    is 0. Without `langchain_sandbox`, or when it raises, such a command is blocked.
+    middleware calls it for a command that policy sends to a sandbox, with that command wrapped to run
+    under Bluebear's rules, and gives the model its output. The tool then runs too only if policy asks to
+    verify the command, and it succeeded in the sandbox and broke no rule. Without `langchain_sandbox`,
+    or when it raises, such a command is blocked. The sandbox must have tuxblock at
+    /usr/local/bin/tuxblock and run commands as root in a directory that a normal user owns: the command
+    runs as that user. Its stdout must keep the last 20,000 characters, where Bluebear's report is.
 
     An agent that a tool runs, with a middleware of its own, is reported as a subagent in the session
     of the agent that called the tool.
@@ -214,15 +212,18 @@ class Middleware(AgentMiddleware[State, Any, Any]):
 
     def wrap_tool_call(self, request: ToolCallRequest, handler: Callable[[ToolCallRequest], _ToolResult]) -> _ToolResult:
         call, post = self._ask(self._session(request.state).pre_tool, request)
-        sandbox_note = ""
+        input, sandbox_note = call.input, ""
         if call.blocked:
-            answer = self._blocked(request, call)
-            if isinstance(answer, ToolMessage):
-                return answer
-            sandbox_note = answer
+            outcome = self._in_sandbox(request, call)
+            if isinstance(outcome, ToolMessage):
+                return outcome
+            verdict = call.langchain_sandbox_finished(outcome.stdout, stderr=outcome.stderr, exit_code=outcome.exit_code)
+            if not verdict.verified:
+                return _tool_message(request, verdict.message, "error" if verdict.failed else "success")
+            input, sandbox_note = verdict.input, verdict.message
         try:
             with _tool_of(self._run(request.state)):
-                result = handler(_with_input(request, call))
+                result = handler(_with_input(request, input))
         except GraphBubbleUp as error:  # a pause for a human, not a failure
             self._stop(request.state, _stop_reason(error))
             raise
@@ -238,15 +239,18 @@ class Middleware(AgentMiddleware[State, Any, Any]):
     ) -> _ToolResult:
         asked, post = self._ask(self._async_session(request.state).pre_tool, request)
         call = await asked
-        sandbox_note = ""
+        input, sandbox_note = call.input, ""
         if call.blocked:
-            answer = await asyncio.to_thread(self._blocked, request, call)
-            if isinstance(answer, ToolMessage):
-                return answer
-            sandbox_note = answer
+            outcome = await asyncio.to_thread(self._in_sandbox, request, call)
+            if isinstance(outcome, ToolMessage):
+                return outcome
+            verdict = await call.langchain_sandbox_finished(outcome.stdout, stderr=outcome.stderr, exit_code=outcome.exit_code)
+            if not verdict.verified:
+                return _tool_message(request, verdict.message, "error" if verdict.failed else "success")
+            input, sandbox_note = verdict.input, verdict.message
         try:
             with _tool_of(self._run(request.state)):
-                result = await handler(_with_input(request, call))
+                result = await handler(_with_input(request, input))
         except GraphBubbleUp as error:  # a pause for a human, not a failure
             await self._astop(request.state, _stop_reason(error))
             raise
@@ -257,25 +261,20 @@ class Middleware(AgentMiddleware[State, Any, Any]):
         context = await call.finished(**_outcome(result, post))
         return _with_context(_with_context(result, context), sandbox_note)
 
-    def _blocked(self, request: ToolCallRequest, call: ToolCall | AsyncToolCall) -> ToolMessage | str:
-        """The answer to a blocked call, or a note to add to the tool's result when the tool may run after all."""
+    def _in_sandbox(self, request: ToolCallRequest, call: ToolCall | AsyncToolCall) -> ToolMessage | ShellResult:
+        """How a blocked call ended in the sandbox, or the answer to it when it runs nowhere."""
         reason = call.reason or "Blocked by Bluebear"
-        mode = call.langchain_sandbox_mode
-        is_sandboxed = mode in ("LANGCHAIN_SANDBOX_MODE_RUN", "LANGCHAIN_SANDBOX_MODE_VERIFY")
-        if self._langchain_sandbox is None or not is_sandboxed or not call.command:
+        if self._langchain_sandbox is None or not call.langchain_sandbox_command:
             return _tool_message(request, reason, "error")
         try:
-            result = self._langchain_sandbox(call.command)
-            output = f"exit={result.exit_code}\n{result.stdout}{result.stderr}"
+            result = self._langchain_sandbox(call.langchain_sandbox_command)
+            if not isinstance(result, ShellResult):
+                raise TypeError("langchain_sandbox must return shell_result(...)")
+            return result
         except Exception as error:
             # Without the error's text in the log, which can quote the command.
             logger.error("The LangChain sandbox failed, so the command is blocked: %s", type(error).__name__)
             return _tool_message(request, f"{reason}\n\nThe LangChain sandbox could not run the command: {error}", "error")
-        if mode == "LANGCHAIN_SANDBOX_MODE_RUN":
-            return _tool_message(request, f"{_RAN_IN_SANDBOX}\n\n{output}", "error" if result.exit_code else "success")
-        if result.exit_code != 0:
-            return _tool_message(request, f"{_FAILED_IN_SANDBOX}\n\n{output}", "error")
-        return f"{_VERIFIED_IN_SANDBOX} Its output in the sandbox:\n\n{output}"
 
     def _run_owner(self) -> str:
         return get_config().get("configurable", {}).get("bluebear_owner_email") or self._owner_email
@@ -317,6 +316,7 @@ class Middleware(AgentMiddleware[State, Any, Any]):
             prompt_id=run["prompt_id"],
             subagent_id=run["subagent_id"],
             parent_subagent_id=run["parent_subagent_id"],
+            has_langchain_sandbox=self._langchain_sandbox is not None,
         )
 
     def _async_session(self, state: State, run: _Run | None = None) -> AsyncSession:
@@ -331,6 +331,7 @@ class Middleware(AgentMiddleware[State, Any, Any]):
             prompt_id=run["prompt_id"],
             subagent_id=run["subagent_id"],
             parent_subagent_id=run["parent_subagent_id"],
+            has_langchain_sandbox=self._langchain_sandbox is not None,
         )
 
     def _ask(self, pre_tool: PreTool[CallT], request: ToolCallRequest) -> tuple[CallT, _Post]:
@@ -462,10 +463,10 @@ def _usage(message: AIMessage) -> dict[str, int]:
     }
 
 
-def _with_input(request: ToolCallRequest, call: ToolCall | AsyncToolCall) -> ToolCallRequest:
-    if call.input == request.tool_call["args"]:
+def _with_input(request: ToolCallRequest, input: dict[str, Any]) -> ToolCallRequest:
+    if input == request.tool_call["args"]:
         return request
-    return request.override(tool_call={**request.tool_call, "args": call.input})
+    return request.override(tool_call={**request.tool_call, "args": input})
 
 
 def _tool_message(request: ToolCallRequest, content: str, status: Literal["success", "error"]) -> ToolMessage:

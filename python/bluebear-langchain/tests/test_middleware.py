@@ -35,10 +35,18 @@ if sys.argv[3] == "PreToolCall" and command.startswith("rm"):
     response = {{"block": True, "reason": "no deletes"}}
 if sys.argv[3] == "PreToolCall" and command == "ls":
     response = {{"updated_input": json.dumps({{"command": "ls # checked"}})}}
-if sys.argv[3] == "PreToolCall" and command.startswith("npm"):
-    response = {{"block": True, "reason": "not here", "langchain_sandbox_mode": "LANGCHAIN_SANDBOX_MODE_RUN"}}
-if sys.argv[3] == "PreToolCall" and "curl" in json.dumps(event["tool"]):
-    response = {{"block": True, "reason": "not here", "langchain_sandbox_mode": "LANGCHAIN_SANDBOX_MODE_VERIFY"}}
+if sys.argv[3] == "PreToolCall" and ("npm" in command or "curl" in json.dumps(event["tool"])):
+    response = {{"block": True, "reason": "not here"}}
+    if command and hook.get("has_langchain_sandbox"):
+        response["langchain_sandbox_command"] = "wrapped " + command
+if sys.argv[3] == "LangchainSandboxResult" and "unanswered" not in command:
+    result = hook["langchain_sandbox_result"]
+    seen = f"exit={{result.get('exit_code', 0)}} {{result['stdout']}}"
+    if "curl" in command and not result.get("exit_code"):
+        updated = json.dumps({{"command": command + " # checked"}})
+        response = {{"langchain_sandbox_verified": True, "additional_context": seen, "updated_input": updated}}
+    else:
+        response = {{"block": bool(result.get("exit_code")), "reason": seen}}
 print(json.dumps(response))
 """
 
@@ -60,6 +68,12 @@ def lookup(topic: str) -> str:
     raise ValueError("lookup is down")
 
 
+RUN = bluebear.Tool(
+    pre=lambda args: bluebear.shell(args["command"]),
+    post=lambda message: bluebear.shell_result(message.text, exit_code=3 if "false" in message.text else 0),
+)
+
+
 class Harness:
     def __init__(self, home: Path, use_async: bool, monkeypatch: pytest.MonkeyPatch) -> None:
         self._home = home
@@ -70,12 +84,7 @@ class Harness:
         monkeypatch.setenv("PATH", str(home))
         self.middleware = bluebear.Middleware(
             "acme",
-            tools={
-                "run": bluebear.Tool(
-                    pre=lambda args: bluebear.shell(args["command"]),
-                    post=lambda message: bluebear.shell_result(message.text, exit_code=3 if "false" in message.text else 0),
-                )
-            },
+            tools={"run": RUN},
             cwd="/work",
             owner_email="default@acme.com",
             langchain_sandbox=self._sandbox,
@@ -266,12 +275,14 @@ def test_a_missing_handler_does_not_break_the_agent(harness: Harness, monkeypatc
 @pytest.mark.parametrize(
     ("command", "status", "ran_here", "expected"),
     [
-        ("npm install x", "success", False, "exit=0\nsandboxed npm install x"),
-        ("npm fails", "error", False, "exit=4\nsandboxed npm fails"),
-        ("curl x", "success", True, "exit=0\nsandboxed curl x"),
-        ("curl fails", "error", False, "exit=4\nsandboxed curl fails"),
+        ("npm install x", "success", False, "exit=0 sandboxed wrapped npm install x"),
+        ("npm fails", "error", False, "exit=4 sandboxed wrapped npm fails"),
+        ("curl x", "success", True, "exit=0 sandboxed wrapped curl x"),
+        ("curl fails", "error", False, "exit=4 sandboxed wrapped curl fails"),
         ("npm broken", "error", False, "no sandbox"),
         ("curl broken", "error", False, "no sandbox"),
+        ("npm unanswered", "error", False, "could not check"),
+        ("curl unanswered", "error", False, "could not check"),
         ("rm x", "error", False, "no deletes"),
     ],
 )
@@ -283,8 +294,17 @@ def test_policy_decides_where_a_command_runs(
     [message] = [message for message in messages if isinstance(message, ToolMessage)]
     assert message.status == status
     assert expected in message.text
-    assert (f"ran {command}" in message.text) == ran_here
+    assert (f"ran {command} # checked" in message.text) == ran_here
     assert any("POST_TOOL_CALL" in hook["event_type"] for hook in harness.hooks()) == ran_here
+
+
+def test_without_a_sandbox_a_command_for_it_is_blocked(harness: Harness) -> None:
+    harness.middleware = bluebear.Middleware("acme", tools={"run": RUN})
+
+    messages = harness.ask(["go"], [_call("run", {"command": "npm install x"}), AIMessage("done")])
+
+    [message] = [message for message in messages if isinstance(message, ToolMessage)]
+    assert (message.status, message.text) == ("error", "not here")
 
 
 def test_a_call_that_is_not_a_shell_command_is_never_sent_to_the_sandbox(harness: Harness) -> None:

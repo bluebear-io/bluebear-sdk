@@ -25,6 +25,11 @@ export interface ResumeSessionOptions extends SessionOptions {
   subagentId?: string;
   /** The subagent that started this one, if any. */
   parentSubagentId?: string;
+  /**
+   * Set when the agent runs each call's `langchainSandboxCommand` in a LangChain sandbox and reports it
+   * with `langchainSandboxFinished`. Without it, such calls are only blocked.
+   */
+  hasLangchainSandbox?: boolean;
 }
 
 export interface PromptDecision {
@@ -70,8 +75,19 @@ export function resumeSession(agent: string, cwd: string, sessionId: string, opt
 
 function sessionContext(agent: string, cwd: string, sessionId: string, options: ResumeSessionOptions): SessionContext {
   if (!agent) throw new Error("agent is required");
-  const { agentVersion = "", ownerEmail = "", model = "", promptId, subagentId, parentSubagentId } = options;
-  return new SessionContext(agent, agentVersion, ownerEmail, sessionId, path.resolve(cwd), model, promptId, subagentId, parentSubagentId);
+  const { agentVersion = "", ownerEmail = "", model = "", promptId, subagentId, parentSubagentId, hasLangchainSandbox } = options;
+  return new SessionContext(
+    agent,
+    agentVersion,
+    ownerEmail,
+    sessionId,
+    path.resolve(cwd),
+    model,
+    promptId,
+    subagentId,
+    parentSubagentId,
+    hasLangchainSandbox,
+  );
 }
 
 export class Session {

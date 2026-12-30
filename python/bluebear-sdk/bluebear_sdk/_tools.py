@@ -6,6 +6,7 @@ import logging
 import os
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Generic, TypeVar
 
 from . import _transport as transport
@@ -164,6 +165,22 @@ class PreTool(Generic[CallT]):
         return self._ask(self._context.hook("EVENT_TYPE_PRE_TOOL_CALL", event), input)
 
 
+_NOT_CHECKED = "Bluebear could not check what this command did in the LangChain sandbox, so it did not run on this machine."
+
+
+@dataclass(frozen=True)
+class LangchainSandboxVerdict:
+    """What to do with a call after its `langchain_sandbox_command` ran."""
+
+    verified: bool
+    """The tool may now run on this machine, with `input`. Otherwise it must not run, and `message` is its result."""
+    failed: bool
+    """The command failed in the sandbox, or something it did was blocked there."""
+    message: str
+    """Text for the model. For a verified call, add it to the tool's result."""
+    input: dict[str, Any]
+
+
 class _ToolCallBase:
     def __init__(
         self, context: SessionContext, hook: NativeHook, input: Mapping[str, Any], response: NativeHookResponse
@@ -175,10 +192,31 @@ class _ToolCallBase:
         self.reason = response.get("reason", "")
         self.langchain_sandbox_mode: LangchainSandboxMode | None = response.get("langchain_sandbox_mode")
         """Set on a blocked shell command that policy sends to a LangChain sandbox: run it there, not on this machine."""
+        self.langchain_sandbox_command = response.get("langchain_sandbox_command", "")
+        """What to run in the sandbox. It runs `command` under Bluebear's rules. Report how it ended with
+        `langchain_sandbox_finished`. Empty when the command must not run in a sandbox either."""
         self.command = self._event["tool"].get("shell", {}).get("command", "")
         """The shell command Bluebear was asked about. Empty for a call that is not a shell command."""
         self.input: dict[str, Any] = _updated_input(response) or dict(input)
         """The input to run the tool with: the agent's, or Bluebear's version of it."""
+
+    def _langchain_sandbox_finished(self, stdout: str, stderr: str, exit_code: int) -> NativeHook:
+        hook = self._context.hook("EVENT_TYPE_PRE_TOOL_CALL", self._event)
+        hook["langchain_sandbox_result"] = {"stdout": stdout, "stderr": stderr, "exit_code": _int32(exit_code)}
+        return hook
+
+    def _verdict(self, response: NativeHookResponse) -> LangchainSandboxVerdict:
+        if response.get("langchain_sandbox_verified", False):
+            return LangchainSandboxVerdict(
+                verified=True,
+                failed=False,
+                message=response.get("additional_context", ""),
+                input=_updated_input(response) or self.input,
+            )
+        reason = response.get("reason", "")
+        return LangchainSandboxVerdict(
+            verified=False, failed=response.get("block", False) or not reason, message=reason or _NOT_CHECKED, input=self.input
+        )
 
     def _finished(
         self, output: Any, error: str | BaseException | None, stderr: str, exit_code: int, duration_ms: int
@@ -196,8 +234,7 @@ class _ToolCallBase:
         elif "shell" in tool:
             stdout = output if isinstance(output, str) else _json(output)
             tool["raw"]["output"] = _json({"stdout": stdout, "stderr": stderr, "exit_code": exit_code})
-            # exit_code is an int32 on the wire, and Windows exit codes are unsigned.
-            tool["shell"].update({"stdout": stdout, "stderr": stderr, "exit_code": (exit_code + 2**31) % 2**32 - 2**31})
+            tool["shell"].update({"stdout": stdout, "stderr": stderr, "exit_code": _int32(exit_code)})
         else:
             tool["raw"]["output"] = _json(output)
         if error is not None or exit_code != 0:
@@ -240,6 +277,11 @@ class ToolCall(_ToolCallBase):
         response = transport.send(self._finished(output, error, stderr, exit_code, duration_ms))
         return response.get("additional_context", "")
 
+    def langchain_sandbox_finished(self, stdout: str, *, stderr: str = "", exit_code: int = 0) -> LangchainSandboxVerdict:
+        """Reports how `langchain_sandbox_command` ended. `stdout` must have the end of the output, where the
+        sandbox's report is."""
+        return self._verdict(transport.send(self._langchain_sandbox_finished(stdout, stderr, exit_code)))
+
 
 class AsyncToolCall(_ToolCallBase):
     """The async form of `ToolCall`."""
@@ -255,6 +297,14 @@ class AsyncToolCall(_ToolCallBase):
     ) -> str:
         response = await transport.asend(self._finished(output, error, stderr, exit_code, duration_ms))
         return response.get("additional_context", "")
+
+    async def langchain_sandbox_finished(self, stdout: str, *, stderr: str = "", exit_code: int = 0) -> LangchainSandboxVerdict:
+        return self._verdict(await transport.asend(self._langchain_sandbox_finished(stdout, stderr, exit_code)))
+
+
+def _int32(exit_code: int) -> int:
+    """`exit_code` is an int32 on the wire, and Windows exit codes are unsigned."""
+    return (exit_code + 2**31) % 2**32 - 2**31
 
 
 def _updated_input(response: NativeHookResponse) -> dict[str, Any] | None:

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { SessionContext } from "./context.js";
 import type { Event, FileOp, NativeHookResponse, LangchainSandboxMode, Tool, ToolCategory } from "./generated/types.js";
-import { send } from "./transport.js";
+import { send, sendLangchainSandboxResult } from "./transport.js";
 
 export type ToolInput = Record<string, unknown>;
 
@@ -62,6 +62,25 @@ export interface FinishedOptions {
   exitCode?: number;
   durationMs?: number;
 }
+
+export interface LangchainSandboxOptions {
+  stderr?: string;
+  exitCode?: number;
+}
+
+/** What to do with a call after its `langchainSandboxCommand` ran. */
+export interface LangchainSandboxVerdict {
+  /** The tool may now run on this machine, with `input`. Otherwise it must not run, and `message` is its result. */
+  verified: boolean;
+  /** The command failed in the sandbox, or something it did was blocked there. */
+  failed: boolean;
+  /** Text for the model. For a verified call, add it to the tool's result. */
+  message: string;
+  input: ToolInput;
+}
+
+const NOT_CHECKED =
+  "Bluebear could not check what this command did in the LangChain sandbox, so it did not run on this machine.";
 
 /**
  * Asks Bluebear about a tool call before it runs. Call the function that says what the tool does.
@@ -165,6 +184,11 @@ export class ToolCall {
   readonly reason: string;
   /** Set on a blocked shell command that policy sends to a LangChain sandbox: run it there, not on this machine. */
   readonly langchainSandboxMode: LangchainSandboxMode | undefined;
+  /**
+   * What to run in the sandbox. It runs `command` under Bluebear's rules. Report how it ended with
+   * `langchainSandboxFinished`. Empty when the command must not run in a sandbox either.
+   */
+  readonly langchainSandboxCommand: string;
   /** The shell command Bluebear was asked about. Empty for a call that is not a shell command. */
   readonly command: string;
   /** The input to run the tool with: the agent's, or Bluebear's version of it. */
@@ -192,8 +216,28 @@ export class ToolCall {
     this.blocked = response.block ?? false;
     this.reason = response.reason ?? "";
     this.langchainSandboxMode = response.langchain_sandbox_mode;
+    this.langchainSandboxCommand = response.langchain_sandbox_command ?? "";
     this.command = tool.shell?.command ?? "";
     this.input = updatedInput(response) ?? { ...input };
+  }
+
+  /**
+   * Reports how `langchainSandboxCommand` ended. `stdout` must have the end of the output, where the
+   * sandbox's report is.
+   */
+  async langchainSandboxFinished(stdout: string, options: LangchainSandboxOptions = {}): Promise<LangchainSandboxVerdict> {
+    const { stderr = "", exitCode = 0 } = options;
+    const event: Event = { tool: this.#tool, prompt_id: this.#promptId, working_directory: this.#workingDirectory };
+    const response = await sendLangchainSandboxResult({
+      ...this.#context.hook("EVENT_TYPE_PRE_TOOL_CALL", event),
+      langchain_sandbox_result: { stdout, stderr, exit_code: exitCode | 0 },
+    });
+    if (response.langchain_sandbox_verified) {
+      const input = updatedInput(response) ?? this.input;
+      return { verified: true, failed: false, message: response.additional_context ?? "", input };
+    }
+    const failed = !response.reason || (response.block ?? false);
+    return { verified: false, failed, message: response.reason || NOT_CHECKED, input: this.input };
   }
 
   /**
