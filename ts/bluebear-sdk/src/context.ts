@@ -14,6 +14,7 @@ export class SessionContext {
     public promptId = "",
     readonly subagentId = "",
     readonly parentSubagentId = "",
+    readonly hasLangchainSandbox = false,
   ) {}
 
   hook(eventType: EventType, fields: Event = {}): NativeHook {
@@ -32,6 +33,7 @@ export class SessionContext {
         ...fields,
       },
       owner_email: this.ownerEmail,
+      has_langchain_sandbox: this.hasLangchainSandbox,
     };
   }
 

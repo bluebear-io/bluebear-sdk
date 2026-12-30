@@ -12,7 +12,7 @@ import { z } from "zod";
 
 const HANDLER = `#!${process.execPath}
 const fs = require("node:fs");
-const { event, owner_email } = JSON.parse(fs.readFileSync(0, "utf8"));
+const { event, owner_email, has_langchain_sandbox, langchain_sandbox_result: result } = JSON.parse(fs.readFileSync(0, "utf8"));
 fs.appendFileSync(__dirname + "/hooks", JSON.stringify({ ...event, owner_email }) + "\\n");
 const hook = process.argv[4];
 const command = event.tool?.shell?.command ?? "";
@@ -20,9 +20,19 @@ let response = {};
 if (hook === "Prompt" && event.prompt.includes("secret")) response = { block: true, reason: "no secrets" };
 if (hook === "PreToolCall" && command.startsWith("rm")) response = { block: true, reason: "no deletes" };
 if (hook === "PreToolCall" && command === "ls") response = { updated_input: JSON.stringify({ command: "ls # checked" }) };
-const sandboxed = (mode) => ({ block: true, reason: "not here", langchain_sandbox_mode: mode });
-if (hook === "PreToolCall" && command.startsWith("npm")) response = sandboxed("LANGCHAIN_SANDBOX_MODE_RUN");
-if (hook === "PreToolCall" && JSON.stringify(event.tool).includes("curl")) response = sandboxed("LANGCHAIN_SANDBOX_MODE_VERIFY");
+if (hook === "PreToolCall" && (command.includes("npm") || JSON.stringify(event.tool).includes("curl"))) {
+  response = { block: true, reason: "not here" };
+  if (command && has_langchain_sandbox) response.langchain_sandbox_command = "wrapped " + command;
+}
+if (hook === "LangchainSandboxResult" && !command.includes("unanswered")) {
+  const exitCode = result.exit_code ?? 0;
+  const seen = "exit=" + exitCode + " " + result.stdout;
+  response = { block: exitCode !== 0, reason: seen };
+  if (command.includes("curl") && !exitCode) {
+    const updated_input = JSON.stringify({ command: command + " # checked" });
+    response = { langchain_sandbox_verified: true, additional_context: seen, updated_input };
+  }
+}
 console.log(JSON.stringify(response));
 `;
 
@@ -255,12 +265,14 @@ test("an agent that a tool runs is a subagent in the same session", async () => 
 });
 
 for (const { command, status, ranHere, expected } of [
-  { command: "npm install x", status: "success", ranHere: false, expected: "exit=0\nsandboxed npm install x" },
-  { command: "npm fails", status: "error", ranHere: false, expected: "exit=4\nsandboxed npm fails" },
-  { command: "curl x", status: "success", ranHere: true, expected: "exit=0\nsandboxed curl x" },
-  { command: "curl fails", status: "error", ranHere: false, expected: "exit=4\nsandboxed curl fails" },
+  { command: "npm install x", status: "success", ranHere: false, expected: "exit=0 sandboxed wrapped npm install x" },
+  { command: "npm fails", status: "error", ranHere: false, expected: "exit=4 sandboxed wrapped npm fails" },
+  { command: "curl x", status: "success", ranHere: true, expected: "exit=0 sandboxed wrapped curl x" },
+  { command: "curl fails", status: "error", ranHere: false, expected: "exit=4 sandboxed wrapped curl fails" },
   { command: "npm broken", status: "error", ranHere: false, expected: "no sandbox" },
   { command: "curl broken", status: "error", ranHere: false, expected: "no sandbox" },
+  { command: "npm unanswered", status: "error", ranHere: false, expected: "could not check" },
+  { command: "curl unanswered", status: "error", ranHere: false, expected: "could not check" },
   { command: "rm x", status: "error", ranHere: false, expected: "no deletes" },
 ]) {
   test(`policy decides where \`${command}\` runs`, async () => {
@@ -270,7 +282,7 @@ for (const { command, status, ranHere, expected } of [
     const message = messages.find((message) => ToolMessage.isInstance(message));
     assert.equal(message?.status, status);
     assert.ok(message?.text.includes(expected), message?.text);
-    assert.equal(message?.text.includes(`ran ${command}`), ranHere);
+    assert.equal(message?.text.includes(`ran ${command} # checked`), ranHere);
   });
 }
 

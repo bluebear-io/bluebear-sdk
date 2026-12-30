@@ -55,6 +55,19 @@ export interface NativeHook {
   event?: Event;
   // The member a background agent runs for. Empty for a member's own agent.
   owner_email?: string;
+  // The agent can run a shell command in a LangChain sandbox and send its result. Without it, a command
+  // that policy sends to a sandbox is only blocked.
+  has_langchain_sandbox?: boolean;
+  // Set on the LangchainSandboxResult hook only, whose event is the one of the tool call's pre hook.
+  langchain_sandbox_result?: LangchainSandboxResult;
+}
+
+// LangchainSandboxResult is how a langchain_sandbox_command ended.
+export interface LangchainSandboxResult {
+  // As the sandbox returned it. The handler reads its own report from it.
+  stdout?: string;
+  stderr?: string;
+  exit_code?: number;
 }
 
 // NativeHookResponse is the handler's answer to a hook. An empty one lets the agent go on.
@@ -73,6 +86,12 @@ export interface NativeHookResponse {
   // Set only with block, for a shell command that policy sends to a LangChain sandbox. The agent must not
   // run it on the machine, except as the mode says.
   langchain_sandbox_mode?: LangchainSandboxMode;
+  // The command to run in the sandbox in place of the tool's. The agent then sends the
+  // LangchainSandboxResult hook. Empty when the command must not run in a sandbox either.
+  langchain_sandbox_command?: string;
+  // Answers a LangchainSandboxResult hook: the tool may now run on the machine, with updated_input.
+  // When it is not set, the tool must not run, and reason is the tool's result, which block marks as a failure.
+  langchain_sandbox_verified?: boolean;
 }
 
 // Event is what the agent knows about the hook. The handler adds what only the machine knows.

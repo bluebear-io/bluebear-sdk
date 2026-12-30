@@ -368,9 +368,14 @@ type NativeHook struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Event *Event                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
 	// The member a background agent runs for. Empty for a member's own agent.
-	OwnerEmail    string `protobuf:"bytes,2,opt,name=owner_email,json=ownerEmail,proto3" json:"owner_email,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	OwnerEmail string `protobuf:"bytes,2,opt,name=owner_email,json=ownerEmail,proto3" json:"owner_email,omitempty"`
+	// The agent can run a shell command in a LangChain sandbox and send its result. Without it, a command
+	// that policy sends to a sandbox is only blocked.
+	HasLangchainSandbox bool `protobuf:"varint,3,opt,name=has_langchain_sandbox,json=hasLangchainSandbox,proto3" json:"has_langchain_sandbox,omitempty"`
+	// Set on the LangchainSandboxResult hook only, whose event is the one of the tool call's pre hook.
+	LangchainSandboxResult *LangchainSandboxResult `protobuf:"bytes,4,opt,name=langchain_sandbox_result,json=langchainSandboxResult,proto3" json:"langchain_sandbox_result,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *NativeHook) Reset() {
@@ -417,6 +422,82 @@ func (x *NativeHook) GetOwnerEmail() string {
 	return ""
 }
 
+func (x *NativeHook) GetHasLangchainSandbox() bool {
+	if x != nil {
+		return x.HasLangchainSandbox
+	}
+	return false
+}
+
+func (x *NativeHook) GetLangchainSandboxResult() *LangchainSandboxResult {
+	if x != nil {
+		return x.LangchainSandboxResult
+	}
+	return nil
+}
+
+// LangchainSandboxResult is how a langchain_sandbox_command ended.
+type LangchainSandboxResult struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// As the sandbox returned it. The handler reads its own report from it.
+	Stdout        string `protobuf:"bytes,1,opt,name=stdout,proto3" json:"stdout,omitempty"`
+	Stderr        string `protobuf:"bytes,2,opt,name=stderr,proto3" json:"stderr,omitempty"`
+	ExitCode      int32  `protobuf:"varint,3,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LangchainSandboxResult) Reset() {
+	*x = LangchainSandboxResult{}
+	mi := &file_sdk_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LangchainSandboxResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LangchainSandboxResult) ProtoMessage() {}
+
+func (x *LangchainSandboxResult) ProtoReflect() protoreflect.Message {
+	mi := &file_sdk_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LangchainSandboxResult.ProtoReflect.Descriptor instead.
+func (*LangchainSandboxResult) Descriptor() ([]byte, []int) {
+	return file_sdk_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *LangchainSandboxResult) GetStdout() string {
+	if x != nil {
+		return x.Stdout
+	}
+	return ""
+}
+
+func (x *LangchainSandboxResult) GetStderr() string {
+	if x != nil {
+		return x.Stderr
+	}
+	return ""
+}
+
+func (x *LangchainSandboxResult) GetExitCode() int32 {
+	if x != nil {
+		return x.ExitCode
+	}
+	return 0
+}
+
 // NativeHookResponse is the handler's answer to a hook. An empty one lets the agent go on.
 type NativeHookResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -434,13 +515,19 @@ type NativeHookResponse struct {
 	// Set only with block, for a shell command that policy sends to a LangChain sandbox. The agent must not
 	// run it on the machine, except as the mode says.
 	LangchainSandboxMode LangchainSandboxMode `protobuf:"varint,7,opt,name=langchain_sandbox_mode,json=langchainSandboxMode,proto3,enum=sdk.LangchainSandboxMode" json:"langchain_sandbox_mode,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// The command to run in the sandbox in place of the tool's. The agent then sends the
+	// LangchainSandboxResult hook. Empty when the command must not run in a sandbox either.
+	LangchainSandboxCommand string `protobuf:"bytes,8,opt,name=langchain_sandbox_command,json=langchainSandboxCommand,proto3" json:"langchain_sandbox_command,omitempty"`
+	// Answers a LangchainSandboxResult hook: the tool may now run on the machine, with updated_input.
+	// When it is not set, the tool must not run, and reason is the tool's result, which block marks as a failure.
+	LangchainSandboxVerified bool `protobuf:"varint,9,opt,name=langchain_sandbox_verified,json=langchainSandboxVerified,proto3" json:"langchain_sandbox_verified,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *NativeHookResponse) Reset() {
 	*x = NativeHookResponse{}
-	mi := &file_sdk_proto_msgTypes[1]
+	mi := &file_sdk_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -452,7 +539,7 @@ func (x *NativeHookResponse) String() string {
 func (*NativeHookResponse) ProtoMessage() {}
 
 func (x *NativeHookResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[1]
+	mi := &file_sdk_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -465,7 +552,7 @@ func (x *NativeHookResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NativeHookResponse.ProtoReflect.Descriptor instead.
 func (*NativeHookResponse) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{1}
+	return file_sdk_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *NativeHookResponse) GetBlock() bool {
@@ -517,6 +604,20 @@ func (x *NativeHookResponse) GetLangchainSandboxMode() LangchainSandboxMode {
 	return LangchainSandboxMode_LANGCHAIN_SANDBOX_MODE_UNSPECIFIED
 }
 
+func (x *NativeHookResponse) GetLangchainSandboxCommand() string {
+	if x != nil {
+		return x.LangchainSandboxCommand
+	}
+	return ""
+}
+
+func (x *NativeHookResponse) GetLangchainSandboxVerified() bool {
+	if x != nil {
+		return x.LangchainSandboxVerified
+	}
+	return false
+}
+
 // Event is what the agent knows about the hook. The handler adds what only the machine knows.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -562,7 +663,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_sdk_proto_msgTypes[2]
+	mi := &file_sdk_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -574,7 +675,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[2]
+	mi := &file_sdk_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -587,7 +688,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{2}
+	return file_sdk_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Event) GetEventId() string {
@@ -784,7 +885,7 @@ type LLMToolUse struct {
 
 func (x *LLMToolUse) Reset() {
 	*x = LLMToolUse{}
-	mi := &file_sdk_proto_msgTypes[3]
+	mi := &file_sdk_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -796,7 +897,7 @@ func (x *LLMToolUse) String() string {
 func (*LLMToolUse) ProtoMessage() {}
 
 func (x *LLMToolUse) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[3]
+	mi := &file_sdk_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -809,7 +910,7 @@ func (x *LLMToolUse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LLMToolUse.ProtoReflect.Descriptor instead.
 func (*LLMToolUse) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{3}
+	return file_sdk_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *LLMToolUse) GetCallId() string {
@@ -857,7 +958,7 @@ type Tool struct {
 
 func (x *Tool) Reset() {
 	*x = Tool{}
-	mi := &file_sdk_proto_msgTypes[4]
+	mi := &file_sdk_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -869,7 +970,7 @@ func (x *Tool) String() string {
 func (*Tool) ProtoMessage() {}
 
 func (x *Tool) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[4]
+	mi := &file_sdk_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -882,7 +983,7 @@ func (x *Tool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Tool.ProtoReflect.Descriptor instead.
 func (*Tool) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{4}
+	return file_sdk_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Tool) GetCallId() string {
@@ -1028,7 +1129,7 @@ type RawToolCall struct {
 
 func (x *RawToolCall) Reset() {
 	*x = RawToolCall{}
-	mi := &file_sdk_proto_msgTypes[5]
+	mi := &file_sdk_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1040,7 +1141,7 @@ func (x *RawToolCall) String() string {
 func (*RawToolCall) ProtoMessage() {}
 
 func (x *RawToolCall) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[5]
+	mi := &file_sdk_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1053,7 +1154,7 @@ func (x *RawToolCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RawToolCall.ProtoReflect.Descriptor instead.
 func (*RawToolCall) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{5}
+	return file_sdk_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *RawToolCall) GetName() string {
@@ -1094,7 +1195,7 @@ type ShellCall struct {
 
 func (x *ShellCall) Reset() {
 	*x = ShellCall{}
-	mi := &file_sdk_proto_msgTypes[6]
+	mi := &file_sdk_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1106,7 +1207,7 @@ func (x *ShellCall) String() string {
 func (*ShellCall) ProtoMessage() {}
 
 func (x *ShellCall) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[6]
+	mi := &file_sdk_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1119,7 +1220,7 @@ func (x *ShellCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShellCall.ProtoReflect.Descriptor instead.
 func (*ShellCall) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{6}
+	return file_sdk_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ShellCall) GetCommand() string {
@@ -1181,7 +1282,7 @@ type FileOps struct {
 
 func (x *FileOps) Reset() {
 	*x = FileOps{}
-	mi := &file_sdk_proto_msgTypes[7]
+	mi := &file_sdk_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1193,7 +1294,7 @@ func (x *FileOps) String() string {
 func (*FileOps) ProtoMessage() {}
 
 func (x *FileOps) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[7]
+	mi := &file_sdk_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1206,7 +1307,7 @@ func (x *FileOps) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileOps.ProtoReflect.Descriptor instead.
 func (*FileOps) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{7}
+	return file_sdk_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *FileOps) GetOps() []*FileOp {
@@ -1233,7 +1334,7 @@ type FileOp struct {
 
 func (x *FileOp) Reset() {
 	*x = FileOp{}
-	mi := &file_sdk_proto_msgTypes[8]
+	mi := &file_sdk_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1245,7 +1346,7 @@ func (x *FileOp) String() string {
 func (*FileOp) ProtoMessage() {}
 
 func (x *FileOp) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[8]
+	mi := &file_sdk_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1258,7 +1359,7 @@ func (x *FileOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileOp.ProtoReflect.Descriptor instead.
 func (*FileOp) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{8}
+	return file_sdk_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *FileOp) GetOp() isFileOp_Op {
@@ -1374,7 +1475,7 @@ type FileRead struct {
 
 func (x *FileRead) Reset() {
 	*x = FileRead{}
-	mi := &file_sdk_proto_msgTypes[9]
+	mi := &file_sdk_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1386,7 +1487,7 @@ func (x *FileRead) String() string {
 func (*FileRead) ProtoMessage() {}
 
 func (x *FileRead) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[9]
+	mi := &file_sdk_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1399,7 +1500,7 @@ func (x *FileRead) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileRead.ProtoReflect.Descriptor instead.
 func (*FileRead) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{9}
+	return file_sdk_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *FileRead) GetPath() string {
@@ -1443,7 +1544,7 @@ type FileWrite struct {
 
 func (x *FileWrite) Reset() {
 	*x = FileWrite{}
-	mi := &file_sdk_proto_msgTypes[10]
+	mi := &file_sdk_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1455,7 +1556,7 @@ func (x *FileWrite) String() string {
 func (*FileWrite) ProtoMessage() {}
 
 func (x *FileWrite) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[10]
+	mi := &file_sdk_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1468,7 +1569,7 @@ func (x *FileWrite) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileWrite.ProtoReflect.Descriptor instead.
 func (*FileWrite) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{10}
+	return file_sdk_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *FileWrite) GetPath() string {
@@ -1519,7 +1620,7 @@ type FileEdit struct {
 
 func (x *FileEdit) Reset() {
 	*x = FileEdit{}
-	mi := &file_sdk_proto_msgTypes[11]
+	mi := &file_sdk_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1531,7 +1632,7 @@ func (x *FileEdit) String() string {
 func (*FileEdit) ProtoMessage() {}
 
 func (x *FileEdit) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[11]
+	mi := &file_sdk_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1544,7 +1645,7 @@ func (x *FileEdit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileEdit.ProtoReflect.Descriptor instead.
 func (*FileEdit) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{11}
+	return file_sdk_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *FileEdit) GetPath() string {
@@ -1593,7 +1694,7 @@ type FileReplacement struct {
 
 func (x *FileReplacement) Reset() {
 	*x = FileReplacement{}
-	mi := &file_sdk_proto_msgTypes[12]
+	mi := &file_sdk_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1605,7 +1706,7 @@ func (x *FileReplacement) String() string {
 func (*FileReplacement) ProtoMessage() {}
 
 func (x *FileReplacement) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[12]
+	mi := &file_sdk_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1618,7 +1719,7 @@ func (x *FileReplacement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileReplacement.ProtoReflect.Descriptor instead.
 func (*FileReplacement) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{12}
+	return file_sdk_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *FileReplacement) GetOldString() string {
@@ -1656,7 +1757,7 @@ type FilePatch struct {
 
 func (x *FilePatch) Reset() {
 	*x = FilePatch{}
-	mi := &file_sdk_proto_msgTypes[13]
+	mi := &file_sdk_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1668,7 +1769,7 @@ func (x *FilePatch) String() string {
 func (*FilePatch) ProtoMessage() {}
 
 func (x *FilePatch) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[13]
+	mi := &file_sdk_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1681,7 +1782,7 @@ func (x *FilePatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FilePatch.ProtoReflect.Descriptor instead.
 func (*FilePatch) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{13}
+	return file_sdk_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *FilePatch) GetPath() string {
@@ -1731,7 +1832,7 @@ type FileDelete struct {
 
 func (x *FileDelete) Reset() {
 	*x = FileDelete{}
-	mi := &file_sdk_proto_msgTypes[14]
+	mi := &file_sdk_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1743,7 +1844,7 @@ func (x *FileDelete) String() string {
 func (*FileDelete) ProtoMessage() {}
 
 func (x *FileDelete) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[14]
+	mi := &file_sdk_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1756,7 +1857,7 @@ func (x *FileDelete) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileDelete.ProtoReflect.Descriptor instead.
 func (*FileDelete) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{14}
+	return file_sdk_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *FileDelete) GetPath() string {
@@ -1800,7 +1901,7 @@ type FileMove struct {
 
 func (x *FileMove) Reset() {
 	*x = FileMove{}
-	mi := &file_sdk_proto_msgTypes[15]
+	mi := &file_sdk_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1812,7 +1913,7 @@ func (x *FileMove) String() string {
 func (*FileMove) ProtoMessage() {}
 
 func (x *FileMove) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[15]
+	mi := &file_sdk_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1825,7 +1926,7 @@ func (x *FileMove) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileMove.ProtoReflect.Descriptor instead.
 func (*FileMove) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{15}
+	return file_sdk_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *FileMove) GetPath() string {
@@ -1873,7 +1974,7 @@ type WebCalls struct {
 
 func (x *WebCalls) Reset() {
 	*x = WebCalls{}
-	mi := &file_sdk_proto_msgTypes[16]
+	mi := &file_sdk_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1885,7 +1986,7 @@ func (x *WebCalls) String() string {
 func (*WebCalls) ProtoMessage() {}
 
 func (x *WebCalls) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[16]
+	mi := &file_sdk_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1898,7 +1999,7 @@ func (x *WebCalls) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WebCalls.ProtoReflect.Descriptor instead.
 func (*WebCalls) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{16}
+	return file_sdk_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *WebCalls) GetCalls() []*WebCall {
@@ -1921,7 +2022,7 @@ type WebCall struct {
 
 func (x *WebCall) Reset() {
 	*x = WebCall{}
-	mi := &file_sdk_proto_msgTypes[17]
+	mi := &file_sdk_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1933,7 +2034,7 @@ func (x *WebCall) String() string {
 func (*WebCall) ProtoMessage() {}
 
 func (x *WebCall) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[17]
+	mi := &file_sdk_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1946,7 +2047,7 @@ func (x *WebCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WebCall.ProtoReflect.Descriptor instead.
 func (*WebCall) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{17}
+	return file_sdk_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *WebCall) GetUrl() string {
@@ -1995,7 +2096,7 @@ type McpCall struct {
 
 func (x *McpCall) Reset() {
 	*x = McpCall{}
-	mi := &file_sdk_proto_msgTypes[18]
+	mi := &file_sdk_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2007,7 +2108,7 @@ func (x *McpCall) String() string {
 func (*McpCall) ProtoMessage() {}
 
 func (x *McpCall) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[18]
+	mi := &file_sdk_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2020,7 +2121,7 @@ func (x *McpCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpCall.ProtoReflect.Descriptor instead.
 func (*McpCall) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{18}
+	return file_sdk_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *McpCall) GetServer() string {
@@ -2051,7 +2152,7 @@ type SubagentCall struct {
 
 func (x *SubagentCall) Reset() {
 	*x = SubagentCall{}
-	mi := &file_sdk_proto_msgTypes[19]
+	mi := &file_sdk_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2063,7 +2164,7 @@ func (x *SubagentCall) String() string {
 func (*SubagentCall) ProtoMessage() {}
 
 func (x *SubagentCall) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[19]
+	mi := &file_sdk_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2076,7 +2177,7 @@ func (x *SubagentCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubagentCall.ProtoReflect.Descriptor instead.
 func (*SubagentCall) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{19}
+	return file_sdk_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SubagentCall) GetType() string {
@@ -2116,7 +2217,7 @@ type SkillCall struct {
 
 func (x *SkillCall) Reset() {
 	*x = SkillCall{}
-	mi := &file_sdk_proto_msgTypes[20]
+	mi := &file_sdk_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2128,7 +2229,7 @@ func (x *SkillCall) String() string {
 func (*SkillCall) ProtoMessage() {}
 
 func (x *SkillCall) ProtoReflect() protoreflect.Message {
-	mi := &file_sdk_proto_msgTypes[20]
+	mi := &file_sdk_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2141,7 +2242,7 @@ func (x *SkillCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SkillCall.ProtoReflect.Descriptor instead.
 func (*SkillCall) Descriptor() ([]byte, []int) {
-	return file_sdk_proto_rawDescGZIP(), []int{20}
+	return file_sdk_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SkillCall) GetName() string {
@@ -2155,13 +2256,19 @@ var File_sdk_proto protoreflect.FileDescriptor
 
 const file_sdk_proto_rawDesc = "" +
 	"\n" +
-	"\tsdk.proto\x12\x03sdk\x1a\x1fgoogle/protobuf/timestamp.proto\"O\n" +
+	"\tsdk.proto\x12\x03sdk\x1a\x1fgoogle/protobuf/timestamp.proto\"\xda\x01\n" +
 	"\n" +
 	"NativeHook\x12 \n" +
 	"\x05event\x18\x01 \x01(\v2\n" +
 	".sdk.EventR\x05event\x12\x1f\n" +
 	"\vowner_email\x18\x02 \x01(\tR\n" +
-	"ownerEmail\"\xa6\x02\n" +
+	"ownerEmail\x122\n" +
+	"\x15has_langchain_sandbox\x18\x03 \x01(\bR\x13hasLangchainSandbox\x12U\n" +
+	"\x18langchain_sandbox_result\x18\x04 \x01(\v2\x1b.sdk.LangchainSandboxResultR\x16langchainSandboxResult\"e\n" +
+	"\x16LangchainSandboxResult\x12\x16\n" +
+	"\x06stdout\x18\x01 \x01(\tR\x06stdout\x12\x16\n" +
+	"\x06stderr\x18\x02 \x01(\tR\x06stderr\x12\x1b\n" +
+	"\texit_code\x18\x03 \x01(\x05R\bexitCode\"\xa0\x03\n" +
 	"\x12NativeHookResponse\x12\x14\n" +
 	"\x05block\x18\x01 \x01(\bR\x05block\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12#\n" +
@@ -2169,7 +2276,9 @@ const file_sdk_proto_rawDesc = "" +
 	"\x0eupdated_prompt\x18\x04 \x01(\tR\rupdatedPrompt\x12\x16\n" +
 	"\x06notice\x18\x05 \x01(\tR\x06notice\x12-\n" +
 	"\x12additional_context\x18\x06 \x01(\tR\x11additionalContext\x12O\n" +
-	"\x16langchain_sandbox_mode\x18\a \x01(\x0e2\x19.sdk.LangchainSandboxModeR\x14langchainSandboxMode\"\xcf\a\n" +
+	"\x16langchain_sandbox_mode\x18\a \x01(\x0e2\x19.sdk.LangchainSandboxModeR\x14langchainSandboxMode\x12:\n" +
+	"\x19langchain_sandbox_command\x18\b \x01(\tR\x17langchainSandboxCommand\x12<\n" +
+	"\x1alangchain_sandbox_verified\x18\t \x01(\bR\x18langchainSandboxVerified\"\xcf\a\n" +
 	"\x05Event\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
 	"\n" +
@@ -2373,67 +2482,69 @@ func file_sdk_proto_rawDescGZIP() []byte {
 }
 
 var file_sdk_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_sdk_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_sdk_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_sdk_proto_goTypes = []any{
-	(LangchainSandboxMode)(0),     // 0: sdk.LangchainSandboxMode
-	(EventType)(0),                // 1: sdk.EventType
-	(ToolCategory)(0),             // 2: sdk.ToolCategory
-	(ToolStatus)(0),               // 3: sdk.ToolStatus
-	(ShellDialect)(0),             // 4: sdk.ShellDialect
-	(*NativeHook)(nil),            // 5: sdk.NativeHook
-	(*NativeHookResponse)(nil),    // 6: sdk.NativeHookResponse
-	(*Event)(nil),                 // 7: sdk.Event
-	(*LLMToolUse)(nil),            // 8: sdk.LLMToolUse
-	(*Tool)(nil),                  // 9: sdk.Tool
-	(*RawToolCall)(nil),           // 10: sdk.RawToolCall
-	(*ShellCall)(nil),             // 11: sdk.ShellCall
-	(*FileOps)(nil),               // 12: sdk.FileOps
-	(*FileOp)(nil),                // 13: sdk.FileOp
-	(*FileRead)(nil),              // 14: sdk.FileRead
-	(*FileWrite)(nil),             // 15: sdk.FileWrite
-	(*FileEdit)(nil),              // 16: sdk.FileEdit
-	(*FileReplacement)(nil),       // 17: sdk.FileReplacement
-	(*FilePatch)(nil),             // 18: sdk.FilePatch
-	(*FileDelete)(nil),            // 19: sdk.FileDelete
-	(*FileMove)(nil),              // 20: sdk.FileMove
-	(*WebCalls)(nil),              // 21: sdk.WebCalls
-	(*WebCall)(nil),               // 22: sdk.WebCall
-	(*McpCall)(nil),               // 23: sdk.McpCall
-	(*SubagentCall)(nil),          // 24: sdk.SubagentCall
-	(*SkillCall)(nil),             // 25: sdk.SkillCall
-	(*timestamppb.Timestamp)(nil), // 26: google.protobuf.Timestamp
+	(LangchainSandboxMode)(0),      // 0: sdk.LangchainSandboxMode
+	(EventType)(0),                 // 1: sdk.EventType
+	(ToolCategory)(0),              // 2: sdk.ToolCategory
+	(ToolStatus)(0),                // 3: sdk.ToolStatus
+	(ShellDialect)(0),              // 4: sdk.ShellDialect
+	(*NativeHook)(nil),             // 5: sdk.NativeHook
+	(*LangchainSandboxResult)(nil), // 6: sdk.LangchainSandboxResult
+	(*NativeHookResponse)(nil),     // 7: sdk.NativeHookResponse
+	(*Event)(nil),                  // 8: sdk.Event
+	(*LLMToolUse)(nil),             // 9: sdk.LLMToolUse
+	(*Tool)(nil),                   // 10: sdk.Tool
+	(*RawToolCall)(nil),            // 11: sdk.RawToolCall
+	(*ShellCall)(nil),              // 12: sdk.ShellCall
+	(*FileOps)(nil),                // 13: sdk.FileOps
+	(*FileOp)(nil),                 // 14: sdk.FileOp
+	(*FileRead)(nil),               // 15: sdk.FileRead
+	(*FileWrite)(nil),              // 16: sdk.FileWrite
+	(*FileEdit)(nil),               // 17: sdk.FileEdit
+	(*FileReplacement)(nil),        // 18: sdk.FileReplacement
+	(*FilePatch)(nil),              // 19: sdk.FilePatch
+	(*FileDelete)(nil),             // 20: sdk.FileDelete
+	(*FileMove)(nil),               // 21: sdk.FileMove
+	(*WebCalls)(nil),               // 22: sdk.WebCalls
+	(*WebCall)(nil),                // 23: sdk.WebCall
+	(*McpCall)(nil),                // 24: sdk.McpCall
+	(*SubagentCall)(nil),           // 25: sdk.SubagentCall
+	(*SkillCall)(nil),              // 26: sdk.SkillCall
+	(*timestamppb.Timestamp)(nil),  // 27: google.protobuf.Timestamp
 }
 var file_sdk_proto_depIdxs = []int32{
-	7,  // 0: sdk.NativeHook.event:type_name -> sdk.Event
-	0,  // 1: sdk.NativeHookResponse.langchain_sandbox_mode:type_name -> sdk.LangchainSandboxMode
-	26, // 2: sdk.Event.occurred_at:type_name -> google.protobuf.Timestamp
-	1,  // 3: sdk.Event.event_type:type_name -> sdk.EventType
-	9,  // 4: sdk.Event.tool:type_name -> sdk.Tool
-	8,  // 5: sdk.Event.llm_tool_uses:type_name -> sdk.LLMToolUse
-	10, // 6: sdk.Tool.raw:type_name -> sdk.RawToolCall
-	2,  // 7: sdk.Tool.category:type_name -> sdk.ToolCategory
-	3,  // 8: sdk.Tool.status:type_name -> sdk.ToolStatus
-	11, // 9: sdk.Tool.shell:type_name -> sdk.ShellCall
-	12, // 10: sdk.Tool.files:type_name -> sdk.FileOps
-	21, // 11: sdk.Tool.web:type_name -> sdk.WebCalls
-	23, // 12: sdk.Tool.mcp:type_name -> sdk.McpCall
-	24, // 13: sdk.Tool.subagent:type_name -> sdk.SubagentCall
-	25, // 14: sdk.Tool.skill:type_name -> sdk.SkillCall
-	4,  // 15: sdk.ShellCall.dialect:type_name -> sdk.ShellDialect
-	13, // 16: sdk.FileOps.ops:type_name -> sdk.FileOp
-	14, // 17: sdk.FileOp.read:type_name -> sdk.FileRead
-	15, // 18: sdk.FileOp.write:type_name -> sdk.FileWrite
-	16, // 19: sdk.FileOp.edit:type_name -> sdk.FileEdit
-	18, // 20: sdk.FileOp.patch:type_name -> sdk.FilePatch
-	19, // 21: sdk.FileOp.delete:type_name -> sdk.FileDelete
-	20, // 22: sdk.FileOp.move:type_name -> sdk.FileMove
-	17, // 23: sdk.FileEdit.replacements:type_name -> sdk.FileReplacement
-	22, // 24: sdk.WebCalls.calls:type_name -> sdk.WebCall
-	25, // [25:25] is the sub-list for method output_type
-	25, // [25:25] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	8,  // 0: sdk.NativeHook.event:type_name -> sdk.Event
+	6,  // 1: sdk.NativeHook.langchain_sandbox_result:type_name -> sdk.LangchainSandboxResult
+	0,  // 2: sdk.NativeHookResponse.langchain_sandbox_mode:type_name -> sdk.LangchainSandboxMode
+	27, // 3: sdk.Event.occurred_at:type_name -> google.protobuf.Timestamp
+	1,  // 4: sdk.Event.event_type:type_name -> sdk.EventType
+	10, // 5: sdk.Event.tool:type_name -> sdk.Tool
+	9,  // 6: sdk.Event.llm_tool_uses:type_name -> sdk.LLMToolUse
+	11, // 7: sdk.Tool.raw:type_name -> sdk.RawToolCall
+	2,  // 8: sdk.Tool.category:type_name -> sdk.ToolCategory
+	3,  // 9: sdk.Tool.status:type_name -> sdk.ToolStatus
+	12, // 10: sdk.Tool.shell:type_name -> sdk.ShellCall
+	13, // 11: sdk.Tool.files:type_name -> sdk.FileOps
+	22, // 12: sdk.Tool.web:type_name -> sdk.WebCalls
+	24, // 13: sdk.Tool.mcp:type_name -> sdk.McpCall
+	25, // 14: sdk.Tool.subagent:type_name -> sdk.SubagentCall
+	26, // 15: sdk.Tool.skill:type_name -> sdk.SkillCall
+	4,  // 16: sdk.ShellCall.dialect:type_name -> sdk.ShellDialect
+	14, // 17: sdk.FileOps.ops:type_name -> sdk.FileOp
+	15, // 18: sdk.FileOp.read:type_name -> sdk.FileRead
+	16, // 19: sdk.FileOp.write:type_name -> sdk.FileWrite
+	17, // 20: sdk.FileOp.edit:type_name -> sdk.FileEdit
+	19, // 21: sdk.FileOp.patch:type_name -> sdk.FilePatch
+	20, // 22: sdk.FileOp.delete:type_name -> sdk.FileDelete
+	21, // 23: sdk.FileOp.move:type_name -> sdk.FileMove
+	18, // 24: sdk.FileEdit.replacements:type_name -> sdk.FileReplacement
+	23, // 25: sdk.WebCalls.calls:type_name -> sdk.WebCall
+	26, // [26:26] is the sub-list for method output_type
+	26, // [26:26] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_sdk_proto_init() }
@@ -2441,7 +2552,7 @@ func file_sdk_proto_init() {
 	if File_sdk_proto != nil {
 		return
 	}
-	file_sdk_proto_msgTypes[4].OneofWrappers = []any{
+	file_sdk_proto_msgTypes[5].OneofWrappers = []any{
 		(*Tool_Shell)(nil),
 		(*Tool_Files)(nil),
 		(*Tool_Web)(nil),
@@ -2449,7 +2560,7 @@ func file_sdk_proto_init() {
 		(*Tool_Subagent)(nil),
 		(*Tool_Skill)(nil),
 	}
-	file_sdk_proto_msgTypes[8].OneofWrappers = []any{
+	file_sdk_proto_msgTypes[9].OneofWrappers = []any{
 		(*FileOp_Read)(nil),
 		(*FileOp_Write)(nil),
 		(*FileOp_Edit)(nil),
@@ -2463,7 +2574,7 @@ func file_sdk_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_sdk_proto_rawDesc), len(file_sdk_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   21,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

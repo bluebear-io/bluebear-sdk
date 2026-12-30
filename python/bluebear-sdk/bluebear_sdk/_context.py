@@ -19,6 +19,7 @@ class SessionContext:
     prompt_id: str = ""
     subagent_id: str = ""
     parent_subagent_id: str = ""
+    has_langchain_sandbox: bool = False
 
     def hook(self, event_type: EventType, fields: Event | None = None) -> NativeHook:
         event: Event = {
@@ -34,7 +35,7 @@ class SessionContext:
             "model": self.model,
         }
         event.update(fields or {})
-        return {"event": event, "owner_email": self.owner_email}
+        return {"event": event, "owner_email": self.owner_email, "has_langchain_sandbox": self.has_langchain_sandbox}
 
     def path(self, path: str | os.PathLike[str]) -> str:
         return os.path.normpath(os.path.join(self.cwd, path))
